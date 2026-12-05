@@ -13,7 +13,7 @@ DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
 
 # Hand-written aliases, keyed by the Cricsheet name. We'll grow this list over time.
 MANUAL_PLAYER_ALIASES = {
-    "V Kohli": ["virat kohli", "virat", "king kohli"],
+    "V Kohli": ["virat kohli", "virat", "kohli", "king kohli"],
     "AB de Villiers": ["abd", "ab devilliers", "de villiers", "devilliers", "mr 360"],
     "CH Gayle": ["chris gayle", "gayle", "universe boss"],
     "RM Patidar": ["rajat patidar", "rajat"],
