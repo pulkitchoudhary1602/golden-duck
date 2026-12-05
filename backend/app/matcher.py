@@ -15,7 +15,7 @@ MIN_FUZZY_LEN = 4   # don't fuzzy-match very short strings
 @dataclass
 class Resolution:
     key: str | None          # player_id, or None
-    method: str              # 'alias', 'surname', 'fuzzy', 'ambiguous', 'unmatched'
+    method: str              # 'alias', 'surname', 'surname_initial', 'fuzzy', 'ambiguous', 'unmatched'
     score: float | None = None
     candidates: list = field(default_factory=list)
 
@@ -67,6 +67,20 @@ class PlayerIndex:
         second = self.activity.get(ranked[1], 0)
         return ranked[0] if top >= DOMINANCE * max(second, 1) else None
 
+    def _surname_initial(self, q: str):
+        """'sachin tendulkar' -> SR Tendulkar: same surname, first initial matches."""
+        tokens = q.split()
+        if len(tokens) < 2:
+            return None
+        first, surname = tokens[0], tokens[-1]
+        matches = []
+        for pid in self.surname_to_ids.get(surname, ()):
+            parts = normalize(self.names[pid]).split()
+            # only names stored as initials + surname, e.g. "sr tendulkar"
+            if len(parts) >= 2 and len(parts[0]) <= 3 and parts[0][0] == first[0]:
+                matches.append(pid)
+        return matches
+
     def resolve(self, text: str) -> Resolution:
         q = normalize(text)
         if not q:
@@ -87,6 +101,14 @@ class PlayerIndex:
             if pid:
                 return Resolution(pid, "surname", 100.0)
             return Resolution(None, "ambiguous", candidates=sorted(ids))
+
+        # 2b. "First Last" typed, Cricsheet has "FL Last"
+        cands = self._surname_initial(q)
+        if cands:
+            pid = self._dominant(cands)
+            if pid:
+                return Resolution(pid, "surname_initial", 95.0)
+            return Resolution(None, "ambiguous", candidates=sorted(cands))
 
         # 3. Fuzzy match against every alias, best score per player
         if len(q) >= MIN_FUZZY_LEN:

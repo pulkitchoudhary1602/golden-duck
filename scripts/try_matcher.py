@@ -22,8 +22,15 @@ CASES = [
     ("Rohit Sharma", "wrong"),
     ("MS Dhoni", "wrong"),
     ("sharma", "ambiguous"),
-    ("Joe Root", "unmatched"),
-    ("asdfgh", "unmatched"),
+    ("Joe Root", "wrong"),
+    ("Lionel Messi", "unmatched"),
+    ("Sachin Tendulkar", "wrong"),
+    ("virat kohlli rcb", "unmatched"),
+    ("rohit", "wrong"),
+    ("Ishant Sharma", "wrong"),
+    ("Mohit Sharma", "wrong"),
+    ("Suresh Raina", "wrong"),
+    ("Arjun Tendulkar", "wrong"),
 ]
 
 
