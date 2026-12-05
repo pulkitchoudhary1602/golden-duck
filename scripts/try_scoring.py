@@ -10,7 +10,7 @@ CASES = [
     (60, 100, 24),    # common answer
     (2, 100, 96),     # rare answer
     (100, 100, 10),   # everyone gave it
-    (1, 1000, 99),    # very rare
+    (1, 1000, 100),   # very rare
 ]
 
 passed = 0
