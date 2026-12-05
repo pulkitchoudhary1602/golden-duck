@@ -1,14 +1,26 @@
+from contextlib import asynccontextmanager
 from datetime import date
 
 import psycopg2
 import redis
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
 
-app = FastAPI(title="Golden Duck")
+from app.matcher import PlayerIndex
+from app.submit import SubmitError, process_submission
 
 DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
 REDIS_URL = "redis://localhost:6379/0"
 TIMER_SECONDS = 25
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.index = PlayerIndex(DB_DSN)  # load players and aliases once
+    yield
+
+
+app = FastAPI(title="Golden Duck", lifespan=lifespan)
 
 
 def get_conn():
@@ -65,3 +77,24 @@ def daily(play_date: date | None = None):
             for pos, qid, prompt, atype in rows
         ],
     }
+
+
+class SubmitIn(BaseModel):
+    username: str = Field(min_length=2, max_length=30)
+    question_id: int
+    answer: str = Field(min_length=1, max_length=100)
+    elapsed_ms: int = Field(ge=0)
+
+
+@app.post("/submit")
+def submit(body: SubmitIn):
+    conn = get_conn()
+    try:
+        return process_submission(
+            conn, app.state.index, body.username.strip(), body.question_id,
+            body.answer, body.elapsed_ms, date.today(),
+        )
+    except SubmitError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+    finally:
+        conn.close()
