@@ -1,7 +1,13 @@
 from contextlib import asynccontextmanager
 from datetime import date
 
+import re
+
 from psycopg2.extras import RealDictCursor
+
+from pathlib import Path
+
+from fastapi.responses import FileResponse
 
 import psycopg2
 import redis
@@ -14,6 +20,8 @@ from app.submit import SubmitError, process_submission
 DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
 REDIS_URL = "redis://localhost:6379/0"
 TIMER_SECONDS = 25
+
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
 @asynccontextmanager
@@ -179,3 +187,29 @@ def leaderboard(play_date: date | None = None, limit: int = 20):
         ],
     }
 
+@app.get("/")
+def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+@app.get("/status")
+def user_status(username: str, play_date: date | None = None):
+    play_date = play_date or date.today()
+    name = username.strip()
+    if not (2 <= len(name) <= 30) or not re.fullmatch(r"[A-Za-z0-9_ .-]+", name):
+        raise HTTPException(
+            status_code=400,
+            detail="Use 2-30 characters: letters, numbers, spaces, _ . -",
+        )
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT s.question_id FROM submissions s "
+                "JOIN users u USING (user_id) "
+                "WHERE u.username = %s AND s.play_date = %s",
+                (name, play_date),
+            )
+            answered = [r[0] for r in cur.fetchall()]
+    finally:
+        conn.close()
+    return {"username": name, "answered_question_ids": answered}

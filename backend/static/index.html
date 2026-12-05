@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Golden Duck</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #fff8e1; color: #222;
+         max-width: 560px; margin: 0 auto; padding: 24px 16px; }
+  h1 { margin-bottom: 4px; }
+  .card { background: #fff; border-radius: 12px; padding: 20px;
+          box-shadow: 0 2px 8px rgba(0,0,0,.1); margin-top: 16px; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 12px;
+          font-size: 18px; border: 2px solid #f5b700; border-radius: 8px; }
+  button { margin-top: 12px; padding: 12px 20px; font-size: 16px; border: 0;
+          border-radius: 8px; background: #f5b700; cursor: pointer; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .bar { height: 10px; background: #eee; border-radius: 5px; overflow: hidden; margin: 12px 0; }
+  .bar > div { height: 100%; width: 100%; background: #f5b700; transition: width .25s linear; }
+  .ok { color: #1b8a3a; font-weight: 700; }
+  .bad { color: #c0392b; font-weight: 700; }
+  .muted { color: #777; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  td, th { text-align: left; padding: 6px 4px; border-bottom: 1px solid #eee; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<h1>🦆 Golden Duck</h1>
+<div class="muted">Daily cricket trivia. Rarer answers score more.</div>
+
+<div id="login" class="card">
+  <label for="username">Pick a username</label><br><br>
+  <input type="text" id="username" maxlength="30" placeholder="e.g. cricketfan">
+  <button id="start">Start</button>
+  <div id="loginMsg" class="bad"></div>
+</div>
+
+<div id="game" class="card hidden">
+  <div class="muted" id="progress"></div>
+  <h2 id="prompt"></h2>
+  <div class="bar"><div id="barFill"></div></div>
+  <div class="muted"><span id="secs">25</span>s left</div>
+  <input type="text" id="answer" autocomplete="off" placeholder="Type your answer">
+  <button id="submit">Submit</button>
+  <div id="feedback"></div>
+  <button id="next" class="hidden">Next</button>
+</div>
+
+<div id="done" class="card hidden">
+  <h2>Done! Total: <span id="total">0</span> points</h2>
+  <p id="doneNote" class="muted"></p>
+  <table id="resultTable"></table>
+  <h3>Leaderboard</h3>
+  <table id="board"></table>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let questions = [], timerSeconds = 25, idx = 0, username = "";
+let startedAt = 0, tick = null, answered = false;
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw { status: res.status, detail: data.detail || "Error" };
+  return data;
+}
+
+function esc(s) {
+  const d = document.createElement("div");
+  d.textContent = s == null ? "" : String(s);
+  return d.innerHTML;
+}
+
+$("username").value = localStorage.getItem("gd_user") || "";
+
+// Validate the username on Start, before any question is shown.
+$("start").onclick = async () => {
+  username = $("username").value.trim();
+  $("loginMsg").textContent = "";
+  let d, s;
+  try {
+    d = await api("/daily");
+    s = await api("/status?username=" + encodeURIComponent(username));
+  } catch (e) { $("loginMsg").textContent = e.detail; return; }
+  questions = d.questions; timerSeconds = d.timer_seconds;
+  localStorage.setItem("gd_user", username);
+  const done = new Set(s.answered_question_ids);
+  idx = questions.findIndex(q => !done.has(q.question_id));
+  $("login").classList.add("hidden");
+  if (idx === -1) {                       // already answered everything today
+    idx = questions.length;
+    showDone("You've already played today. Here are your results.");
+    return;
+  }
+  $("game").classList.remove("hidden");
+  showQuestion();
+};
+
+function showQuestion() {
+  const q = questions[idx];
+  answered = false;
+  $("progress").textContent = `Question ${idx + 1} of ${questions.length}`;
+  $("prompt").textContent = q.prompt;
+  $("feedback").textContent = "";
+  $("answer").value = ""; $("answer").disabled = false; $("answer").focus();
+  $("submit").disabled = false;
+  $("next").classList.add("hidden");
+  startedAt = Date.now();
+  clearInterval(tick);
+  tick = setInterval(updateTimer, 200);
+  updateTimer();
+}
+
+function updateTimer() {
+  const elapsed = (Date.now() - startedAt) / 1000;
+  const left = Math.max(0, timerSeconds - elapsed);
+  $("secs").textContent = Math.ceil(left);
+  $("barFill").style.width = (left / timerSeconds * 100) + "%";
+  if (left <= 0 && !answered) send(true);
+}
+
+async function send(timedOut) {
+  if (answered) return;
+  answered = true;
+  clearInterval(tick);
+  $("submit").disabled = true; $("answer").disabled = true;
+  const typed = $("answer").value.trim() || "-";
+  const elapsed = timedOut ? timerSeconds * 1000
+                           : Math.min(Date.now() - startedAt, timerSeconds * 1000);
+  const fb = $("feedback");
+  try {
+    const r = await api("/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, question_id: questions[idx].question_id,
+                             answer: typed, elapsed_ms: elapsed })
+    });
+    if (r.status === "valid") {
+      fb.innerHTML = `<p class="ok">✓ Counted as ${esc(r.counted_as)}: +${r.points} points</p>`;
+    } else if (r.status === "wrong") {
+      fb.innerHTML = `<p class="bad">✗ Counted as ${esc(r.counted_as)}, not a valid answer</p>`;
+    } else if (r.status === "ambiguous") {
+      fb.innerHTML = `<p class="bad">Too ambiguous, try the full name next time</p>`;
+    } else if (r.status === "timeout") {
+      fb.innerHTML = `<p class="bad">Time's up</p>`;
+    } else {
+      fb.innerHTML = `<p class="bad">Not recognized</p>`;
+    }
+  } catch (e) {
+    fb.innerHTML = `<p class="bad">${esc(e.detail)}</p>`;
+  }
+  $("next").textContent = idx + 1 < questions.length ? "Next" : "See results";
+  $("next").classList.remove("hidden");
+}
+
+$("submit").onclick = () => send(false);
+$("answer").addEventListener("keydown", e => { if (e.key === "Enter") send(false); });
+$("username").addEventListener("keydown", e => { if (e.key === "Enter") $("start").click(); });
+
+$("next").onclick = () => {
+  idx++;
+  if (idx < questions.length) return showQuestion();
+  showDone("");
+};
+
+async function showDone(note) {
+  $("game").classList.add("hidden");
+  $("done").classList.remove("hidden");
+  $("doneNote").textContent = note;
+  const r = await api("/result?username=" + encodeURIComponent(username));
+  $("total").textContent = r.total_points;
+  $("resultTable").innerHTML = "<tr><th>#</th><th>You typed</th><th>Counted as</th><th>Pts</th></tr>" +
+    r.answers.map(a => `<tr><td>${a.position}</td><td>${esc(a.your_answer || "-")}</td>` +
+      `<td>${esc(a.counted_as || "-")}</td><td>${a.points}</td></tr>`).join("");
+  const b = await api("/leaderboard");
+  $("board").innerHTML = "<tr><th>Rank</th><th>Player</th><th>Pts</th></tr>" +
+    b.leaderboard.map(x => `<tr><td>${x.rank}</td><td>${esc(x.username)}</td>` +
+      `<td>${x.total_points}</td></tr>`).join("");
+}
+</script>
+</body>
+</html>
