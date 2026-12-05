@@ -11,7 +11,8 @@ DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
 INSERT_SQL = (
     "INSERT INTO deliveries (match_id, innings_no, seq, over_no, batter_id, "
     "bowler_id, non_striker_id, runs_batter, runs_extras, runs_total, "
-    "extras_type, is_wicket, player_out_id, wicket_kind, is_super_over) VALUES %s"
+    "extras_type, is_wicket, player_out_id, wicket_kind, is_super_over, "
+    "batting_team) VALUES %s"
 )
 
 
@@ -47,6 +48,7 @@ def parse_deliveries(path: Path):
                     people.get(w["player_out"]) if w else None,
                     w["kind"] if w else None,
                     is_super,
+                    inn["team"],
                 ))
     return rows
 
