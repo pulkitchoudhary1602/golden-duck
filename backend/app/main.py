@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
 from datetime import date
 
+from psycopg2.extras import RealDictCursor
+
 import psycopg2
 import redis
 from fastapi import FastAPI, HTTPException
@@ -98,3 +100,82 @@ def submit(body: SubmitIn):
         raise HTTPException(status_code=e.status_code, detail=e.detail)
     finally:
         conn.close()
+
+@app.get("/result")
+def result(username: str, play_date: date | None = None):
+    play_date = play_date or date.today()
+    conn = get_conn()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("SELECT user_id FROM users WHERE username = %s", (username,))
+            user = cur.fetchone()
+            if user is None:
+                raise HTTPException(status_code=404, detail="Unknown user")
+
+            cur.execute(
+                "SELECT ds.position, q.prompt, s.raw_answer, s.matched_key, "
+                "       p.name AS counted_as, s.match_method, s.is_valid, s.points "
+                "FROM daily_sets ds "
+                "JOIN questions q USING (question_id) "
+                "LEFT JOIN submissions s ON s.question_id = ds.question_id "
+                "     AND s.play_date = ds.play_date AND s.user_id = %s "
+                "LEFT JOIN players p ON p.player_id = s.matched_key "
+                "WHERE ds.play_date = %s ORDER BY ds.position",
+                (user["user_id"], play_date),
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    answers = [
+        {
+            "position": r["position"],
+            "prompt": r["prompt"],
+            "answered": r["raw_answer"] is not None,
+            "your_answer": r["raw_answer"],
+            "counted_as": r["counted_as"],
+            "match_method": r["match_method"],
+            "is_valid": r["is_valid"],
+            "points": r["points"] or 0,
+        }
+        for r in rows
+    ]
+    return {
+        "username": username,
+        "play_date": play_date.isoformat(),
+        "total_points": sum(a["points"] for a in answers),
+        "answers": answers,
+    }
+
+
+@app.get("/leaderboard")
+def leaderboard(play_date: date | None = None, limit: int = 20):
+    play_date = play_date or date.today()
+    limit = max(1, min(limit, 100))
+    conn = get_conn()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                "SELECT u.username, SUM(s.points) AS total_points, "
+                "       COUNT(*) FILTER (WHERE s.is_valid) AS correct, "
+                "       SUM(s.elapsed_ms) AS total_ms "
+                "FROM submissions s JOIN users u USING (user_id) "
+                "WHERE s.play_date = %s "
+                "GROUP BY u.username "
+                "ORDER BY total_points DESC, total_ms ASC LIMIT %s",
+                (play_date, limit),
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    return {
+        "play_date": play_date.isoformat(),
+        "leaderboard": [
+            {"rank": i, "username": r["username"],
+             "total_points": int(r["total_points"]),
+             "correct": r["correct"]}
+            for i, r in enumerate(rows, start=1)
+        ],
+    }
+
