@@ -1,0 +1,80 @@
+import random
+from datetime import date
+
+DAY_SIZE = 7
+COOLDOWN_DAYS = 90
+MAX_PER_DIFFICULTY = 3
+ORDER = {"easy": 0, "medium": 1, "hard": 2}
+
+
+def _topic(params):
+    if not params:
+        return None
+    return params.get("team") or params.get("season")
+
+
+def ensure_day(conn, play_date: date) -> int:
+    """Create the day's question set if it doesn't exist yet. Returns how many were
+    scheduled (0 if the day already had a set). Safe to call repeatedly or from
+    several processes at once."""
+    with conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
+                        ("daily-" + play_date.isoformat(),))
+            cur.execute("SELECT COUNT(*) FROM daily_sets WHERE play_date = %s",
+                        (play_date,))
+            if cur.fetchone()[0] > 0:
+                return 0
+
+            cur.execute(
+                "SELECT q.question_id, q.slug, q.template, q.params, q.difficulty, "
+                "  (SELECT MAX(ds.play_date) FROM daily_sets ds "
+                "   WHERE ds.question_id = q.question_id AND ds.play_date < %s) "
+                "FROM questions q WHERE q.status = 'approved' AND q.is_active",
+                (play_date,),
+            )
+            cands = [
+                dict(qid=r[0], key=r[2] or r[1], topic=_topic(r[3]),
+                     diff=r[4] or "medium", last=r[5])
+                for r in cur.fetchall()
+            ]
+            if not cands:
+                return 0
+
+            rng = random.Random(play_date.toordinal())   # same day -> same pick
+            rng.shuffle(cands)
+            cands.sort(key=lambda c: c["last"] or date.min)  # unused/oldest first
+
+            def cooled(c):
+                return c["last"] is None or (play_date - c["last"]).days >= COOLDOWN_DAYS
+
+            chosen = []
+
+            def varied(c):
+                if any(c["key"] == x["key"] for x in chosen):
+                    return False
+                if c["topic"] and any(c["topic"] == x["topic"] for x in chosen):
+                    return False
+                return sum(1 for x in chosen if x["diff"] == c["diff"]) < MAX_PER_DIFFICULTY
+
+            # pass 1: cooldown + variety, pass 2: relax variety, pass 3: relax cooldown
+            for need_cool, need_var in ((True, True), (True, False), (False, False)):
+                for c in cands:
+                    if len(chosen) >= DAY_SIZE:
+                        break
+                    if c in chosen:
+                        continue
+                    if need_cool and not cooled(c):
+                        continue
+                    if need_var and not varied(c):
+                        continue
+                    chosen.append(c)
+
+            chosen.sort(key=lambda c: (ORDER.get(c["diff"], 1), rng.random()))
+            for pos, c in enumerate(chosen, start=1):
+                cur.execute(
+                    "INSERT INTO daily_sets (play_date, position, question_id) "
+                    "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                    (play_date, pos, c["qid"]),
+                )
+            return len(chosen)

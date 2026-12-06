@@ -1,35 +1,62 @@
 import re
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import psycopg2
 import redis
+from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
+from app.clock import GAME_TZ, today
 from app.matcher import PlayerIndex
+from app.rollout import ensure_day
 from app.submit import SubmitError, process_submission
 
 DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
 REDIS_URL = "redis://localhost:6379/0"
 TIMER_SECONDS = 25
+BIN_SIZE = 25  # width of each score bucket in the distribution
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+def get_conn():
+    return psycopg2.connect(DB_DSN)
+
+
+def prepare_days():
+    """Make sure today's and tomorrow's question sets exist. Safe to run any time."""
+    conn = None
+    try:
+        conn = get_conn()
+        for offset in (0, 1):
+            n = ensure_day(conn, today() + timedelta(days=offset))
+            if n:
+                print(f"[rollout] scheduled {n} questions for {today() + timedelta(days=offset)}")
+    except Exception as e:
+        print(f"[rollout] failed: {e}")
+    finally:
+        if conn:
+            conn.close()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.index = PlayerIndex(DB_DSN)  # load players and aliases once
+    prepare_days()
+    sched = BackgroundScheduler(timezone=GAME_TZ)
+    # Idempotent, so running it several times a day is harmless.
+    sched.add_job(prepare_days, "cron", hour="0,12,23", minute=30,
+                  id="prepare_days", replace_existing=True)
+    sched.start()
     yield
+    sched.shutdown(wait=False)
 
 
 app = FastAPI(title="Golden Duck", lifespan=lifespan)
-
-
-def get_conn():
-    return psycopg2.connect(DB_DSN)
 
 
 @app.get("/health")
@@ -55,19 +82,26 @@ def health():
     return status
 
 
+def fetch_daily(conn, play_date):
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT ds.position, q.question_id, q.prompt, q.answer_type "
+            "FROM daily_sets ds JOIN questions q USING (question_id) "
+            "WHERE ds.play_date = %s ORDER BY ds.position",
+            (play_date,),
+        )
+        return cur.fetchall()
+
+
 @app.get("/daily")
 def daily(play_date: date | None = None):
-    play_date = play_date or date.today()
+    play_date = play_date or today()
     conn = get_conn()
     try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT ds.position, q.question_id, q.prompt, q.answer_type "
-                "FROM daily_sets ds JOIN questions q USING (question_id) "
-                "WHERE ds.play_date = %s ORDER BY ds.position",
-                (play_date,),
-            )
-            rows = cur.fetchall()
+        rows = fetch_daily(conn, play_date)
+        if not rows and play_date == today():     # missed rollout: build it now
+            ensure_day(conn, play_date)
+            rows = fetch_daily(conn, play_date)
     finally:
         conn.close()
 
@@ -98,7 +132,7 @@ def submit(body: SubmitIn):
     try:
         return process_submission(
             conn, app.state.index, body.username.strip(), body.question_id,
-            body.answer, body.elapsed_ms, date.today(), body.final,
+            body.answer, body.elapsed_ms, today(), body.final,
         )
     except SubmitError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
@@ -106,12 +140,9 @@ def submit(body: SubmitIn):
         conn.close()
 
 
-BIN_SIZE = 25  # width of each score bucket in the distribution
-
-
 @app.get("/result")
 def result(username: str, play_date: date | None = None):
-    play_date = play_date or date.today()
+    play_date = play_date or today()
     conn = get_conn()
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -194,7 +225,7 @@ def result(username: str, play_date: date | None = None):
 
 @app.get("/leaderboard")
 def leaderboard(play_date: date | None = None, limit: int = 20):
-    play_date = play_date or date.today()
+    play_date = play_date or today()
     limit = max(1, min(limit, 100))
     conn = get_conn()
     try:
@@ -226,7 +257,7 @@ def leaderboard(play_date: date | None = None, limit: int = 20):
 
 @app.get("/status")
 def user_status(username: str, play_date: date | None = None):
-    play_date = play_date or date.today()
+    play_date = play_date or today()
     name = username.strip()
     if not (2 <= len(name) <= 30) or not re.fullmatch(r"[A-Za-z0-9_ .-]+", name):
         raise HTTPException(
