@@ -4,21 +4,58 @@ import re
 import psycopg2
 from psycopg2.extras import Json
 
+from fame import MIN_FAMOUS, difficulty_from, famous_set
+
 DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
 
 MIN_ANSWERS = 5          # fewer is too guessable
-MAX_ANSWERS = 30         # more leaves nothing rare to reward
+MAX_ANSWERS = 30         # default cap; broad templates set their own "max"
 JACCARD_MAX = 0.85       # skip a question whose answers are nearly identical to another's
 EXCLUDE_SEASONS = {"2026"}   # unfinished season: remove this once it has ended
 
 WK = ("d.wicket_kind NOT IN ('run out', 'retired hurt', 'retired out', "
       "'obstructing the field')")
 
+PLAYED_FOR = """
+        SELECT x.pid AS answer_key, p.name AS display_name
+        FROM (
+            SELECT d.batter_id AS pid
+            FROM deliveries d
+            JOIN matches m ON m.match_id = d.match_id
+            JOIN team_names t ON t.raw_name = d.batting_team
+            WHERE t.franchise = %(team)s{SEASON}
+            UNION
+            SELECT d.bowler_id
+            FROM deliveries d
+            JOIN matches m ON m.match_id = d.match_id
+            JOIN team_names t ON t.raw_name =
+                 CASE WHEN m.team1 = d.batting_team THEN m.team2 ELSE m.team1 END
+            WHERE t.franchise = %(team)s{SEASON}
+        ) x
+        JOIN players p ON p.player_id = x.pid
+        """
+
 TEMPLATES = [
+    # ---------- broad: anyone who follows the IPL can name one ----------
+    dict(
+        name="played_for",
+        prompt="Name a player who has played for {team} in the IPL.",
+        grid={"team": "TEAMS"},
+        max=200,
+        sql=PLAYED_FOR.replace("{SEASON}", ""),
+    ),
+    dict(
+        name="played_for_season",
+        prompt="Name a player who played for {team} in the {season} IPL season.",
+        grid={"team": "TEAMS", "season": "SEASONS"},
+        max=40,
+        sql=PLAYED_FOR.replace("{SEASON}", " AND m.season = %(season)s"),
+    ),
     dict(
         name="team_runs",
         prompt="Name a batter who has scored {n:,} or more IPL runs for {team}.",
         grid={"team": "TEAMS", "n": [500, 1000, 1500, 2000, 3000, 4000]},
+        max=60,
         sql="""
         SELECT d.batter_id AS answer_key, p.name AS display_name
         FROM deliveries d
@@ -27,6 +64,37 @@ TEMPLATES = [
         WHERE t.franchise = %(team)s AND NOT d.is_super_over
         GROUP BY d.batter_id, p.name
         HAVING SUM(d.runs_batter) >= %(n)s
+        """,
+    ),
+    dict(
+        name="team_wickets",
+        prompt="Name a bowler who has taken {n} or more IPL wickets for {team}.",
+        grid={"team": "TEAMS", "n": [25, 50, 75, 100]},
+        max=40,
+        sql="""
+        SELECT d.bowler_id AS answer_key, p.name AS display_name
+        FROM deliveries d
+        JOIN matches m ON m.match_id = d.match_id
+        JOIN team_names t ON t.raw_name =
+             CASE WHEN m.team1 = d.batting_team THEN m.team2 ELSE m.team1 END
+        JOIN players p ON p.player_id = d.bowler_id
+        WHERE d.is_wicket AND NOT d.is_super_over AND """ + WK + """
+          AND t.franchise = %(team)s
+        GROUP BY d.bowler_id, p.name
+        HAVING COUNT(*) >= %(n)s
+        """,
+    ),
+    dict(
+        name="pom_count",
+        prompt="Name a player who has won Player of the Match {n} or more times in the IPL.",
+        grid={"n": [5, 8, 10, 12, 15]},
+        max=60,
+        sql="""
+        SELECT m.player_of_match_id AS answer_key, p.name AS display_name
+        FROM matches m
+        JOIN players p ON p.player_id = m.player_of_match_id
+        GROUP BY m.player_of_match_id, p.name
+        HAVING COUNT(*) >= %(n)s
         """,
     ),
     dict(
@@ -47,23 +115,7 @@ TEMPLATES = [
         GROUP BY c.batter_id, p.name
         """,
     ),
-    dict(
-        name="team_wickets",
-        prompt="Name a bowler who has taken {n} or more IPL wickets for {team}.",
-        grid={"team": "TEAMS", "n": [25, 50, 75, 100]},
-        sql="""
-        SELECT d.bowler_id AS answer_key, p.name AS display_name
-        FROM deliveries d
-        JOIN matches m ON m.match_id = d.match_id
-        JOIN team_names t ON t.raw_name =
-             CASE WHEN m.team1 = d.batting_team THEN m.team2 ELSE m.team1 END
-        JOIN players p ON p.player_id = d.bowler_id
-        WHERE d.is_wicket AND NOT d.is_super_over AND """ + WK + """
-          AND t.franchise = %(team)s
-        GROUP BY d.bowler_id, p.name
-        HAVING COUNT(*) >= %(n)s
-        """,
-    ),
+    # ---------- narrow: season- or innings-specific (the rollout caps these) ----------
     dict(
         name="five_wkt_vs",
         prompt="Name a bowler who has taken 5 wickets in an innings against {team}.",
@@ -144,28 +196,12 @@ TEMPLATES = [
         HAVING COUNT(*) >= %(n)s
         """,
     ),
-    dict(
-        name="pom_count",
-        prompt="Name a player who has won Player of the Match {n} or more times in the IPL.",
-        grid={"n": [5, 8, 10, 12, 15]},
-        sql="""
-        SELECT m.player_of_match_id AS answer_key, p.name AS display_name
-        FROM matches m
-        JOIN players p ON p.player_id = m.player_of_match_id
-        GROUP BY m.player_of_match_id, p.name
-        HAVING COUNT(*) >= %(n)s
-        """,
-    ),
 ]
 
 
 def make_slug(name, params):
     raw = name + "-" + "-".join(str(v) for v in params.values())
     return re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
-
-
-def difficulty(n):
-    return "hard" if n <= 8 else "medium" if n <= 15 else "easy"
 
 
 def jaccard(a, b):
@@ -189,6 +225,8 @@ def main():
                 "FROM matches GROUP BY season")
     season_year = dict(cur.fetchall())
 
+    famous = famous_set(cur)
+
     cur.execute("SELECT slug FROM questions")
     known_slugs = {r[0] for r in cur.fetchall()}
 
@@ -199,9 +237,10 @@ def main():
         known_sets.append(set(keys))
 
     for t in TEMPLATES:
+        cap = t.get("max", MAX_ANSWERS)
         keys = list(t["grid"].keys())
         options = [lists[v] if isinstance(v, str) else v for v in t["grid"].values()]
-        stats = dict(made=0, exists=0, too_few=0, too_many=0, duplicate=0)
+        stats = dict(made=0, exists=0, too_few=0, too_many=0, obscure=0, duplicate=0)
 
         for combo in itertools.product(*options):
             params = dict(zip(keys, combo))
@@ -216,27 +255,32 @@ def main():
             if n < MIN_ANSWERS:
                 stats["too_few"] += 1
                 continue
-            if n > MAX_ANSWERS:
+            if n > cap:
                 stats["too_many"] += 1
                 continue
 
             answer_set = {r[0] for r in rows}
+            fame = len(answer_set & famous)
+            if fame < MIN_FAMOUS:                 # too obscure for a casual fan
+                stats["obscure"] += 1
+                continue
+
             if any(jaccard(answer_set, s) >= JACCARD_MAX for s in known_sets):
                 stats["duplicate"] += 1
                 continue
 
-            shown = dict(params)                 # what the player reads in the prompt
+            shown = dict(params)                  # what the player reads in the prompt
             if "season" in shown:
                 shown["season"] = season_year[shown["season"]]
 
             stored_sql = cur.mogrify(t["sql"], params).decode()   # standalone SQL
             cur.execute(
                 "INSERT INTO questions (slug, prompt, answer_type, sql_query, "
-                "is_active, status, template, params, answer_count, difficulty) "
-                "VALUES (%s, %s, 'player', %s, FALSE, 'draft', %s, %s, %s, %s) "
+                "is_active, status, template, params, answer_count, difficulty, fame) "
+                "VALUES (%s, %s, 'player', %s, FALSE, 'draft', %s, %s, %s, %s, %s) "
                 "RETURNING question_id",
                 (slug, t["prompt"].format(**shown), stored_sql, t["name"],
-                 Json(params), n, difficulty(n)),
+                 Json(params), n, difficulty_from(fame), fame),
             )
             qid = cur.fetchone()[0]
             cur.executemany(
@@ -248,7 +292,7 @@ def main():
             known_sets.append(answer_set)
             stats["made"] += 1
 
-        print(f"{t['name']:15} {stats}")
+        print(f"{t['name']:18} {stats}")
 
     conn.close()
 

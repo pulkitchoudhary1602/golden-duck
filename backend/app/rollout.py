@@ -3,8 +3,13 @@ from datetime import date
 
 DAY_SIZE = 7
 COOLDOWN_DAYS = 90
-MAX_PER_DIFFICULTY = 3
+MAX_PER_DIFFICULTY = 4          # was 3; fewer "hard" questions exist now
 ORDER = {"easy": 0, "medium": 1, "hard": 2}
+
+# Season- or innings-specific templates. Casual fans find these harder,
+# so a day gets at most MAX_NARROW of them.
+NARROW = {"five_wkt_vs", "season_hundred", "season_runs", "season_sixes", "season_wickets"}
+MAX_NARROW = 2
 
 
 def _topic(params):
@@ -34,7 +39,7 @@ def ensure_day(conn, play_date: date) -> int:
                 (play_date,),
             )
             cands = [
-                dict(qid=r[0], key=r[2] or r[1], topic=_topic(r[3]),
+                dict(qid=r[0], key=r[2] or r[1], tpl=r[2], topic=_topic(r[3]),
                      diff=r[4] or "medium", last=r[5])
                 for r in cur.fetchall()
             ]
@@ -51,6 +56,9 @@ def ensure_day(conn, play_date: date) -> int:
             chosen = []
 
             def varied(c):
+                if c["tpl"] in NARROW and \
+                        sum(1 for x in chosen if x["tpl"] in NARROW) >= MAX_NARROW:
+                    return False
                 if any(c["key"] == x["key"] for x in chosen):
                     return False
                 if c["topic"] and any(c["topic"] == x["topic"] for x in chosen):
