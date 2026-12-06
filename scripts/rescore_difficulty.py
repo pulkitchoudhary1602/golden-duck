@@ -2,7 +2,7 @@ import psycopg2
 
 from fame import MIN_FAMOUS, difficulty_from, famous_set
 
-DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
+from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
 
 conn = psycopg2.connect(DB_DSN)
 conn.autocommit = True

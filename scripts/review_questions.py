@@ -2,7 +2,7 @@ import sys
 
 import psycopg2
 
-DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
+from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
 SHOW_NAMES = 40   # list at most this many answers per question
 
 

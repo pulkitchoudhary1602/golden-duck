@@ -12,12 +12,11 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from app.clock import GAME_TZ, today
+from app.config import DATABASE_URL as DB_DSN, REDIS_URL
 from app.matcher import PlayerIndex
 from app.rollout import ensure_day
 from app.submit import SubmitError, process_submission
 
-DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
-REDIS_URL = "redis://localhost:6379/0"
 TIMER_SECONDS = 25
 BIN_SIZE = 25  # width of each score bucket in the distribution
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -61,16 +60,26 @@ app = FastAPI(title="Golden Duck", lifespan=lifespan)
 
 @app.get("/health")
 def health():
-    status = {"api": "ok", "db": "down", "redis": "down"}
+    status = {"api": "ok", "db": "down", "redis": "down",
+              "approved_questions": None, "today": today().isoformat(),
+              "today_set": None}
 
+    conn = None
     try:
         conn = psycopg2.connect(DB_DSN, connect_timeout=2)
         with conn.cursor() as cur:
             cur.execute("SELECT 1")
-        conn.close()
-        status["db"] = "ok"
+            status["db"] = "ok"
+            cur.execute("SELECT COUNT(*) FROM questions "
+                        "WHERE status = 'approved' AND is_active")
+            status["approved_questions"] = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*) FROM daily_sets WHERE play_date = %s", (today(),))
+            status["today_set"] = cur.fetchone()[0] > 0     # False until rollout runs
     except Exception:
         pass
+    finally:
+        if conn:
+            conn.close()
 
     try:
         r = redis.Redis.from_url(REDIS_URL, socket_connect_timeout=2)

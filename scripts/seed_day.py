@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.clock import today  # noqa: E402
 from app.rollout import ensure_day  # noqa: E402
 
-DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
+from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 force = "--force" in sys.argv

@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
 from app.matcher import PlayerIndex, check_answer  # noqa: E402
 
-DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
+from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
 
 CASES = [
     ("Virat Kohli", "valid"),

@@ -6,7 +6,7 @@ from psycopg2.extras import execute_values
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data" / "ipl"
-DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
+from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
 
 INSERT_SQL = (
     "INSERT INTO deliveries (match_id, innings_no, seq, over_no, batter_id, "

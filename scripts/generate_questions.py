@@ -6,7 +6,7 @@ from psycopg2.extras import Json
 
 from fame import MIN_FAMOUS, difficulty_from, famous_set
 
-DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
+from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
 
 MIN_ANSWERS = 5          # fewer is too guessable
 MAX_ANSWERS = 30         # default cap; broad templates set their own "max"

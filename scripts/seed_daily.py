@@ -3,7 +3,7 @@ from datetime import date
 
 import psycopg2
 
-DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
+from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
 
 
 def main():
