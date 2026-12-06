@@ -1,17 +1,13 @@
+import re
 from contextlib import asynccontextmanager
 from datetime import date
-
-import re
-
-from psycopg2.extras import RealDictCursor
-
 from pathlib import Path
-
-from fastapi.responses import FileResponse
 
 import psycopg2
 import redis
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from app.matcher import PlayerIndex
@@ -20,7 +16,6 @@ from app.submit import SubmitError, process_submission
 DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
 REDIS_URL = "redis://localhost:6379/0"
 TIMER_SECONDS = 25
-
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
@@ -94,6 +89,7 @@ class SubmitIn(BaseModel):
     question_id: int
     answer: str = Field(min_length=1, max_length=100)
     elapsed_ms: int = Field(ge=0)
+    final: bool = False
 
 
 @app.post("/submit")
@@ -102,12 +98,16 @@ def submit(body: SubmitIn):
     try:
         return process_submission(
             conn, app.state.index, body.username.strip(), body.question_id,
-            body.answer, body.elapsed_ms, date.today(),
+            body.answer, body.elapsed_ms, date.today(), body.final,
         )
     except SubmitError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
     finally:
         conn.close()
+
+
+BIN_SIZE = 25  # width of each score bucket in the distribution
+
 
 @app.get("/result")
 def result(username: str, play_date: date | None = None):
@@ -119,21 +119,53 @@ def result(username: str, play_date: date | None = None):
             user = cur.fetchone()
             if user is None:
                 raise HTTPException(status_code=404, detail="Unknown user")
+            uid = user["user_id"]
 
             cur.execute(
                 "SELECT ds.position, q.prompt, s.raw_answer, s.matched_key, "
-                "       p.name AS counted_as, s.match_method, s.is_valid, s.points "
+                "       COALESCE(p.full_name, p.name) AS counted_as, "
+                "       s.match_method, s.is_valid, s.points "
                 "FROM daily_sets ds "
                 "JOIN questions q USING (question_id) "
                 "LEFT JOIN submissions s ON s.question_id = ds.question_id "
                 "     AND s.play_date = ds.play_date AND s.user_id = %s "
                 "LEFT JOIN players p ON p.player_id = s.matched_key "
                 "WHERE ds.play_date = %s ORDER BY ds.position",
-                (user["user_id"], play_date),
+                (uid, play_date),
             )
             rows = cur.fetchall()
+            n_questions = len(rows)
+            my_total = sum((r["points"] or 0) for r in rows)
+
+            # Compare with the other players who finished every question that day.
+            cur.execute(
+                "WITH t AS ("
+                "  SELECT user_id, SUM(points)::int AS total FROM submissions "
+                "  WHERE play_date = %s GROUP BY user_id HAVING COUNT(*) = %s) "
+                "SELECT COUNT(*) FILTER (WHERE user_id <> %s) AS others, "
+                "       COUNT(*) FILTER (WHERE user_id <> %s AND total < %s) AS below, "
+                "       COUNT(*) FILTER (WHERE user_id <> %s AND total = %s) AS ties "
+                "FROM t",
+                (play_date, n_questions, uid, uid, my_total, uid, my_total),
+            )
+            c = cur.fetchone()
+
+            cur.execute(
+                "WITH t AS ("
+                "  SELECT SUM(points)::int AS total FROM submissions "
+                "  WHERE play_date = %s GROUP BY user_id HAVING COUNT(*) = %s) "
+                "SELECT (total / %s) * %s AS start, COUNT(*) AS count "
+                "FROM t GROUP BY 1 ORDER BY 1",
+                (play_date, n_questions, BIN_SIZE, BIN_SIZE),
+            )
+            histogram = [{"start": r["start"], "count": r["count"]} for r in cur.fetchall()]
     finally:
         conn.close()
+
+    others = c["others"]
+    percentile = None
+    if others > 0:
+        percentile = round((c["below"] + 0.5 * c["ties"]) / others * 100)
 
     answers = [
         {
@@ -151,8 +183,12 @@ def result(username: str, play_date: date | None = None):
     return {
         "username": username,
         "play_date": play_date.isoformat(),
-        "total_points": sum(a["points"] for a in answers),
+        "total_points": my_total,
         "answers": answers,
+        "percentile": percentile,
+        "other_players": others,
+        "bin_size": BIN_SIZE,
+        "histogram": histogram,
     }
 
 
@@ -187,9 +223,6 @@ def leaderboard(play_date: date | None = None, limit: int = 20):
         ],
     }
 
-@app.get("/")
-def index():
-    return FileResponse(STATIC_DIR / "index.html")
 
 @app.get("/status")
 def user_status(username: str, play_date: date | None = None):
@@ -213,3 +246,8 @@ def user_status(username: str, play_date: date | None = None):
     finally:
         conn.close()
     return {"username": name, "answered_question_ids": answered}
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC_DIR / "index.html")

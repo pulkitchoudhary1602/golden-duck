@@ -16,13 +16,27 @@
           border-radius: 8px; background: #f5b700; cursor: pointer; font-weight: 600; }
   button:disabled { opacity: .5; cursor: default; }
   .bar { height: 10px; background: #eee; border-radius: 5px; overflow: hidden; margin: 12px 0; }
-  .bar > div { height: 100%; width: 100%; background: #f5b700; transition: width .25s linear; }
+  .bar > div { height: 100%; width: 100%; background: #2e9e4f;
+               transition: width .25s linear, background-color .4s; }
+  .bar > div.mid { background: #f5b700; }
+  .bar > div.low { background: #d9382a; }
+  .bar.urgent { animation: pulse .8s ease-in-out infinite; }
+  @keyframes pulse {
+    0%, 100% { transform: scaleY(1); box-shadow: 0 0 0 0 rgba(217,56,42,0); }
+    50% { transform: scaleY(1.5); box-shadow: 0 0 8px 2px rgba(217,56,42,.5); }
+  }
+  #secs.urgent { color: #d9382a; font-weight: 700; }
+  .score { font-weight: 700; color: #222; }
   .ok { color: #1b8a3a; font-weight: 700; }
   .bad { color: #c0392b; font-weight: 700; }
   .muted { color: #777; font-size: 14px; }
   table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  td, th { text-align: left; padding: 6px 4px; border-bottom: 1px solid #eee; }
+  td, th { text-align: left; padding: 8px 4px; border-bottom: 1px solid #eee; vertical-align: top; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
   .hidden { display: none; }
+  .big { font-size: 28px; font-weight: 800; margin: 4px 0 0; }
+  .curve { width: 100%; height: auto; margin-top: 8px; }
+  .q { font-size: 14px; color: #555; }
 </style>
 </head>
 <body>
@@ -37,28 +51,32 @@
 </div>
 
 <div id="game" class="card hidden">
-  <div class="muted" id="progress"></div>
+  <div class="muted"><span id="progress"></span> &mdash; <span class="score"><span id="liveScore">0</span> points</span></div>
   <h2 id="prompt"></h2>
   <div class="bar"><div id="barFill"></div></div>
   <div class="muted"><span id="secs">25</span>s left</div>
-  <input type="text" id="answer" autocomplete="off" placeholder="Type your answer">
+  <input type="text" id="answer" autocomplete="off" placeholder="Type a player name and press Enter">
   <button id="submit">Submit</button>
   <div id="feedback"></div>
   <button id="next" class="hidden">Next</button>
 </div>
 
 <div id="done" class="card hidden">
-  <h2>Done! Total: <span id="total">0</span> points</h2>
-  <p id="doneNote" class="muted"></p>
+  <div class="muted" id="doneNote"></div>
+  <h2 style="margin:4px 0 0">Your score: <span id="total">0</span> points</h2>
+  <p class="big" id="percentileText"></p>
+  <div class="muted" id="percentileNote"></div>
+  <div id="curveBox"></div>
+
+  <h3>Your answers</h3>
   <table id="resultTable"></table>
-  <h3>Leaderboard</h3>
-  <table id="board"></table>
 </div>
 
 <script>
 const $ = id => document.getElementById(id);
 let questions = [], timerSeconds = 25, idx = 0, username = "";
-let startedAt = 0, tick = null, answered = false;
+let startedAt = 0, tick = null, answered = false, busy = false;
+let liveScore = 0;
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -75,7 +93,6 @@ function esc(s) {
 
 $("username").value = localStorage.getItem("gd_user") || "";
 
-// Validate the username on Start, before any question is shown.
 $("start").onclick = async () => {
   username = $("username").value.trim();
   $("loginMsg").textContent = "";
@@ -89,18 +106,27 @@ $("start").onclick = async () => {
   const done = new Set(s.answered_question_ids);
   idx = questions.findIndex(q => !done.has(q.question_id));
   $("login").classList.add("hidden");
-  if (idx === -1) {                       // already answered everything today
+  if (idx === -1) {
     idx = questions.length;
     showDone("You've already played today. Here are your results.");
     return;
   }
+  try {
+    const prev = await api("/result?username=" + encodeURIComponent(username));
+    liveScore = prev.total_points;
+  } catch (e) { liveScore = 0; }
+  $("liveScore").textContent = liveScore;
   $("game").classList.remove("hidden");
   showQuestion();
 };
+$("username").addEventListener("keydown", e => { if (e.key === "Enter") $("start").click(); });
 
 function showQuestion() {
   const q = questions[idx];
-  answered = false;
+  answered = false; busy = false;
+  $("barFill").className = "";
+  $("barFill").parentElement.classList.remove("urgent");
+  $("secs").classList.remove("urgent");
   $("progress").textContent = `Question ${idx + 1} of ${questions.length}`;
   $("prompt").textContent = q.prompt;
   $("feedback").textContent = "";
@@ -116,48 +142,71 @@ function showQuestion() {
 function updateTimer() {
   const elapsed = (Date.now() - startedAt) / 1000;
   const left = Math.max(0, timerSeconds - elapsed);
+  const pct = left / timerSeconds * 100;
+  const fill = $("barFill");
   $("secs").textContent = Math.ceil(left);
-  $("barFill").style.width = (left / timerSeconds * 100) + "%";
+  fill.style.width = pct + "%";
+  fill.className = pct > 50 ? "" : pct >= 20 ? "mid" : "low";
+  const urgent = left > 0 && left <= 5 && !answered;
+  fill.parentElement.classList.toggle("urgent", urgent);
+  $("secs").classList.toggle("urgent", urgent);
   if (left <= 0 && !answered) send(true);
 }
 
-async function send(timedOut) {
-  if (answered) return;
-  answered = true;
-  clearInterval(tick);
-  $("submit").disabled = true; $("answer").disabled = true;
+async function send(final) {
+  if (answered || busy) return;
+  busy = true;
+  $("submit").disabled = true;
   const typed = $("answer").value.trim() || "-";
-  const elapsed = timedOut ? timerSeconds * 1000
-                           : Math.min(Date.now() - startedAt, timerSeconds * 1000);
+  const elapsed = final ? timerSeconds * 1000
+                        : Math.min(Date.now() - startedAt, timerSeconds * 1000 - 1);
   const fb = $("feedback");
+  let r = null, err = null;
   try {
-    const r = await api("/submit", {
+    r = await api("/submit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, question_id: questions[idx].question_id,
-                             answer: typed, elapsed_ms: elapsed })
+                             answer: typed, elapsed_ms: elapsed, final })
     });
+  } catch (e) { err = e; }
+  busy = false;
+
+  // Not final yet: the player can change the answer while time remains.
+  if (r && r.retry) {
+    if (r.counted_as) $("answer").value = r.counted_as;
+    fb.innerHTML = `<p class="bad">✗ Incorrect</p>`;
+    $("submit").disabled = false;
+    $("answer").focus(); $("answer").select();
+    return;
+  }
+
+  // Final answer
+  answered = true;
+  clearInterval(tick);
+  $("barFill").parentElement.classList.remove("urgent");
+  $("secs").classList.remove("urgent");
+  $("answer").disabled = true; $("submit").disabled = true;
+  if (err) {
+    fb.innerHTML = `<p class="bad">${esc(err.detail)}</p>`;
+  } else {
+    if (r.counted_as) $("answer").value = r.counted_as;
     if (r.status === "valid") {
-      fb.innerHTML = `<p class="ok">✓ Counted as ${esc(r.counted_as)}: +${r.points} points</p>`;
-    } else if (r.status === "wrong") {
-      fb.innerHTML = `<p class="bad">✗ Counted as ${esc(r.counted_as)}, not a valid answer</p>`;
-    } else if (r.status === "ambiguous") {
-      fb.innerHTML = `<p class="bad">Too ambiguous, try the full name next time</p>`;
-    } else if (r.status === "timeout") {
-      fb.innerHTML = `<p class="bad">Time's up</p>`;
+      liveScore += r.points;
+      $("liveScore").textContent = liveScore;
+      fb.innerHTML = `<p class="ok">✓ Correct: +${r.points} points</p>`;
     } else {
-      fb.innerHTML = `<p class="bad">Not recognized</p>`;
+      fb.innerHTML = `<p class="bad">✗ Incorrect</p>`;
     }
-  } catch (e) {
-    fb.innerHTML = `<p class="bad">${esc(e.detail)}</p>`;
   }
   $("next").textContent = idx + 1 < questions.length ? "Next" : "See results";
   $("next").classList.remove("hidden");
 }
 
 $("submit").onclick = () => send(false);
-$("answer").addEventListener("keydown", e => { if (e.key === "Enter") send(false); });
-$("username").addEventListener("keydown", e => { if (e.key === "Enter") $("start").click(); });
+$("answer").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); send(false); }
+});
 
 $("next").onclick = () => {
   idx++;
@@ -165,19 +214,73 @@ $("next").onclick = () => {
   showDone("");
 };
 
+/* ---------- results: bell curve ---------- */
+function drawCurve(hist, bin, mine) {
+  if (!hist.length) return "";
+  const W = 520, H = 170, padT = 16, padB = 30, padX = 12;
+  const pts = hist.map(h => ({ x: h.start + bin / 2, c: h.count }));
+  let lo = Math.min(mine, ...pts.map(p => p.x)) - 2 * bin;
+  let hi = Math.max(mine, ...pts.map(p => p.x)) + 2 * bin;
+  lo = Math.max(0, lo);
+  const bw = bin;
+  const steps = 90, ys = [];
+  let maxY = 0;
+  for (let i = 0; i <= steps; i++) {
+    const x = lo + (hi - lo) * i / steps;
+    let y = 0;
+    for (const p of pts) y += p.c * Math.exp(-((x - p.x) ** 2) / (2 * bw * bw));
+    ys.push(y); if (y > maxY) maxY = y;
+  }
+  const sx = x => padX + (x - lo) / (hi - lo) * (W - 2 * padX);
+  const sy = y => H - padB - (y / (maxY || 1)) * (H - padB - padT);
+  let line = "";
+  ys.forEach((y, i) => {
+    const x = lo + (hi - lo) * i / steps;
+    line += (i ? "L" : "M") + sx(x).toFixed(1) + " " + sy(y).toFixed(1) + " ";
+  });
+  const area = line + `L${sx(hi).toFixed(1)} ${H - padB} L${sx(lo).toFixed(1)} ${H - padB} Z`;
+  const mx = sx(mine);
+  const anchor = mx > W - 50 ? "end" : mx < 50 ? "start" : "middle";
+  return `<svg class="curve" viewBox="0 0 ${W} ${H}" role="img" aria-label="Score distribution">
+    <path d="${area}" fill="#f5b700" fill-opacity="0.25"/>
+    <path d="${line}" fill="none" stroke="#f5b700" stroke-width="3"/>
+    <line x1="${padX}" y1="${H - padB}" x2="${W - padX}" y2="${H - padB}" stroke="#ccc"/>
+    <line x1="${mx}" y1="${padT}" x2="${mx}" y2="${H - padB}" stroke="#c0392b" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="${mx}" y="${padT - 3}" text-anchor="${anchor}" font-size="13" font-weight="700" fill="#c0392b">You: ${mine}</text>
+    <text x="${padX}" y="${H - 8}" font-size="12" fill="#777">${Math.round(lo)}</text>
+    <text x="${W - padX}" y="${H - 8}" text-anchor="end" font-size="12" fill="#777">${Math.round(hi)} pts</text>
+  </svg>`;
+}
+
 async function showDone(note) {
   $("game").classList.add("hidden");
   $("done").classList.remove("hidden");
   $("doneNote").textContent = note;
   const r = await api("/result?username=" + encodeURIComponent(username));
   $("total").textContent = r.total_points;
-  $("resultTable").innerHTML = "<tr><th>#</th><th>You typed</th><th>Counted as</th><th>Pts</th></tr>" +
-    r.answers.map(a => `<tr><td>${a.position}</td><td>${esc(a.your_answer || "-")}</td>` +
-      `<td>${esc(a.counted_as || "-")}</td><td>${a.points}</td></tr>`).join("");
-  const b = await api("/leaderboard");
-  $("board").innerHTML = "<tr><th>Rank</th><th>Player</th><th>Pts</th></tr>" +
-    b.leaderboard.map(x => `<tr><td>${x.rank}</td><td>${esc(x.username)}</td>` +
-      `<td>${x.total_points}</td></tr>`).join("");
+
+  if (r.percentile == null) {
+    $("percentileText").textContent = "You're the first to finish today!";
+    $("percentileNote").textContent = "Check back later to see how you compare.";
+  } else {
+    $("percentileText").textContent = `You did better than ${r.percentile}% of players`;
+    $("percentileNote").textContent = r.other_players < 10
+      ? `Based on ${r.other_players} other ${r.other_players === 1 ? "player" : "players"} so far. This gets more accurate as more people play.`
+      : `Compared with ${r.other_players} other players who finished today.`;
+  }
+  $("curveBox").innerHTML = r.other_players >= 10
+    ? drawCurve(r.histogram, r.bin_size, r.total_points)
+    : "";
+
+  $("resultTable").innerHTML =
+    "<tr><th>Question</th><th>Your answer</th><th class='num'>Points</th></tr>" +
+    r.answers.map(a => {
+      const final = a.counted_as || a.your_answer || "No answer";
+      const mark = !a.answered ? "" : a.is_valid
+        ? `<span class="ok">✓</span> ` : `<span class="bad">✗</span> `;
+      return `<tr><td><div class="q">Q${a.position}. ${esc(a.prompt)}</div></td>` +
+             `<td>${mark}${esc(final)}</td><td class="num">${a.points}</td></tr>`;
+    }).join("");
 }
 </script>
 </body>

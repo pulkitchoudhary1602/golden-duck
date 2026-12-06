@@ -14,8 +14,8 @@ MIN_FUZZY_LEN = 4   # don't fuzzy-match very short strings
 
 @dataclass
 class Resolution:
-    key: str | None          # player_id, or None
-    method: str              # 'alias', 'surname', 'surname_initial', 'fuzzy', 'ambiguous', 'unmatched'
+    key: str | None
+    method: str
     score: float | None = None
     candidates: list = field(default_factory=list)
 
@@ -33,8 +33,12 @@ class PlayerIndex:
     def __init__(self, dsn: str):
         conn = psycopg2.connect(dsn)
         with conn.cursor() as cur:
-            cur.execute("SELECT player_id, name FROM players")
-            self.names = dict(cur.fetchall())
+            cur.execute("SELECT player_id, name, full_name FROM players")
+            self.names = {}
+            self.display = {}
+            for pid, name, full in cur.fetchall():
+                self.names[pid] = name
+                self.display[pid] = full or name
 
             cur.execute(
                 "SELECT alias_norm, answer_key FROM aliases WHERE answer_type = 'player'"
@@ -76,10 +80,76 @@ class PlayerIndex:
         matches = []
         for pid in self.surname_to_ids.get(surname, ()):
             parts = normalize(self.names[pid]).split()
-            # only names stored as initials + surname, e.g. "sr tendulkar"
             if len(parts) >= 2 and len(parts[0]) <= 3 and parts[0][0] == first[0]:
                 matches.append(pid)
         return matches
+
+    def suggest(self, text: str, limit: int = 5):
+        """Autocomplete over ALL players (never filtered by a question's answers)."""
+        q = normalize(text)
+        if len(q) < 2:
+            return []
+        best = {}
+        for term, ids in self.alias_to_ids.items():
+            if term.startswith(q):
+                s = 100.0
+            elif any(tok.startswith(q) for tok in term.split()):
+                s = 90.0
+            elif len(q) >= 4:
+                p = fuzz.partial_ratio(q, term)
+                s = p * 0.8 if p >= 85 else 0.0
+            else:
+                s = 0.0
+            if s:
+                for pid in ids:
+                    if s > best.get(pid, 0):
+                        best[pid] = s
+        ranked = sorted(
+            best.items(),
+            key=lambda kv: (kv[1], self.activity.get(kv[0], 0)),
+            reverse=True,
+        )
+        return [{"name": self.display[pid]} for pid, _ in ranked[:limit]]
+
+    def correct(self, text: str):
+        """Best guess at who the player meant, tolerant of spelling mistakes.
+        Returns (player_id, score) or None. Searches ALL players."""
+        q = normalize(text)
+        if len(q) < 3:
+            return None
+        tokens = q.split()
+        best = {}
+
+        # 1. Whole typed text vs every alias / full name
+        for alias, score, _ in process.extract(
+            q, self.alias_list, scorer=fuzz.WRatio, limit=20
+        ):
+            for pid in self.alias_to_ids[alias]:
+                best[pid] = max(best.get(pid, 0), score)
+
+        # 2. Last word vs every surname (surnames are where spelling goes wrong)
+        surnames = list(self.surname_to_ids.keys())
+        for sn, score, _ in process.extract(
+            tokens[-1], surnames, scorer=fuzz.ratio, limit=10
+        ):
+            if score < 75:
+                continue
+            for pid in self.surname_to_ids[sn]:
+                s = score * 0.95
+                if len(tokens) >= 2:
+                    parts = normalize(self.names[pid]).split()
+                    if parts[0][0] != tokens[0][0]:   # first initial disagrees
+                        s -= 15
+                best[pid] = max(best.get(pid, 0), s)
+
+        ranked = sorted(
+            best.items(),
+            key=lambda kv: (kv[1], self.activity.get(kv[0], 0)),
+            reverse=True,
+        )
+        if not ranked or ranked[0][1] < 70:
+            return None
+        return ranked[0][0], ranked[0][1]
 
     def resolve(self, text: str) -> Resolution:
         q = normalize(text)
@@ -136,4 +206,4 @@ def check_answer(index: PlayerIndex, valid_keys: set, text: str) -> Result:
     if r.key is None:
         return Result(r.method, r.method, r.score, None, None)
     status = "valid" if r.key in valid_keys else "wrong"
-    return Result(status, r.method, r.score, r.key, index.names[r.key])
+    return Result(status, r.method, r.score, r.key, index.display[r.key])

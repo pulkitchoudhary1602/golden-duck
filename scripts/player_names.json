@@ -1,0 +1,23 @@
+{
+  "YS Chahal": {"full": "Yuzvendra Chahal", "aliases": ["yuzi", "yuzvendra", "chahal"]},
+  "JJ Bumrah": {"full": "Jasprit Bumrah", "aliases": ["jassi", "bumrah"]},
+  "B Kumar": {"full": "Bhuvneshwar Kumar", "aliases": ["bhuvi", "bhuvneshwar"]},
+  "R Ashwin": {"full": "Ravichandran Ashwin", "aliases": ["ashwin", "ash"]},
+  "RA Jadeja": {"full": "Ravindra Jadeja", "aliases": ["jaddu", "jadeja"]},
+  "SP Narine": {"full": "Sunil Narine", "aliases": ["narine"]},
+  "AD Russell": {"full": "Andre Russell", "aliases": ["russell", "dre russ"]},
+  "SA Yadav": {"full": "Suryakumar Yadav", "aliases": ["sky", "surya", "suryakumar"]},
+  "HH Pandya": {"full": "Hardik Pandya", "aliases": ["hardik"]},
+  "RR Pant": {"full": "Rishabh Pant", "aliases": ["rishabh", "pant"]},
+  "SV Samson": {"full": "Sanju Samson", "aliases": ["sanju", "samson"]},
+  "JC Buttler": {"full": "Jos Buttler", "aliases": ["jos", "buttler"]},
+  "MA Starc": {"full": "Mitchell Starc", "aliases": ["starc"]},
+  "SL Malinga": {"full": "Lasith Malinga", "aliases": ["malinga", "slinga"]},
+  "DJ Bravo": {"full": "Dwayne Bravo", "aliases": ["bravo", "dj bravo"]},
+  "KA Pollard": {"full": "Kieron Pollard", "aliases": ["pollard", "polly"]},
+  "SK Raina": {"full": "Suresh Raina", "aliases": ["raina", "chinna thala"]},
+  "G Gambhir": {"full": "Gautam Gambhir", "aliases": ["gambhir", "gauti"]},
+  "V Sehwag": {"full": "Virender Sehwag", "aliases": ["sehwag", "viru"]},
+  "SR Watson": {"full": "Shane Watson", "aliases": ["watson", "watto"]},
+  "RV Uthappa": {"full": "Robin Uthappa", "aliases": ["uthappa", "robin"]}
+}
