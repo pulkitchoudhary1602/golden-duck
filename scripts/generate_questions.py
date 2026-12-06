@@ -1,0 +1,257 @@
+import itertools
+import re
+
+import psycopg2
+from psycopg2.extras import Json
+
+DB_DSN = "postgresql://app:app@localhost:5432/goldenduck"
+
+MIN_ANSWERS = 5          # fewer is too guessable
+MAX_ANSWERS = 30         # more leaves nothing rare to reward
+JACCARD_MAX = 0.85       # skip a question whose answers are nearly identical to another's
+EXCLUDE_SEASONS = {"2026"}   # unfinished season: remove this once it has ended
+
+WK = ("d.wicket_kind NOT IN ('run out', 'retired hurt', 'retired out', "
+      "'obstructing the field')")
+
+TEMPLATES = [
+    dict(
+        name="team_runs",
+        prompt="Name a batter who has scored {n:,} or more IPL runs for {team}.",
+        grid={"team": "TEAMS", "n": [500, 1000, 1500, 2000, 3000, 4000]},
+        sql="""
+        SELECT d.batter_id AS answer_key, p.name AS display_name
+        FROM deliveries d
+        JOIN team_names t ON t.raw_name = d.batting_team
+        JOIN players p ON p.player_id = d.batter_id
+        WHERE t.franchise = %(team)s AND NOT d.is_super_over
+        GROUP BY d.batter_id, p.name
+        HAVING SUM(d.runs_batter) >= %(n)s
+        """,
+    ),
+    dict(
+        name="team_hundred",
+        prompt="Name a batter who has scored an IPL century for {team}.",
+        grid={"team": "TEAMS"},
+        sql="""
+        SELECT c.batter_id AS answer_key, p.name AS display_name
+        FROM (
+            SELECT d.batter_id
+            FROM deliveries d
+            JOIN team_names t ON t.raw_name = d.batting_team
+            WHERE t.franchise = %(team)s AND NOT d.is_super_over
+            GROUP BY d.match_id, d.innings_no, d.batter_id
+            HAVING SUM(d.runs_batter) >= 100
+        ) c
+        JOIN players p ON p.player_id = c.batter_id
+        GROUP BY c.batter_id, p.name
+        """,
+    ),
+    dict(
+        name="team_wickets",
+        prompt="Name a bowler who has taken {n} or more IPL wickets for {team}.",
+        grid={"team": "TEAMS", "n": [25, 50, 75, 100]},
+        sql="""
+        SELECT d.bowler_id AS answer_key, p.name AS display_name
+        FROM deliveries d
+        JOIN matches m ON m.match_id = d.match_id
+        JOIN team_names t ON t.raw_name =
+             CASE WHEN m.team1 = d.batting_team THEN m.team2 ELSE m.team1 END
+        JOIN players p ON p.player_id = d.bowler_id
+        WHERE d.is_wicket AND NOT d.is_super_over AND """ + WK + """
+          AND t.franchise = %(team)s
+        GROUP BY d.bowler_id, p.name
+        HAVING COUNT(*) >= %(n)s
+        """,
+    ),
+    dict(
+        name="five_wkt_vs",
+        prompt="Name a bowler who has taken 5 wickets in an innings against {team}.",
+        grid={"team": "TEAMS"},
+        sql="""
+        SELECT c.bowler_id AS answer_key, p.name AS display_name
+        FROM (
+            SELECT d.bowler_id
+            FROM deliveries d
+            JOIN team_names t ON t.raw_name = d.batting_team
+            WHERE d.is_wicket AND NOT d.is_super_over AND """ + WK + """
+              AND t.franchise = %(team)s
+            GROUP BY d.match_id, d.innings_no, d.bowler_id
+            HAVING COUNT(*) >= 5
+        ) c
+        JOIN players p ON p.player_id = c.bowler_id
+        GROUP BY c.bowler_id, p.name
+        """,
+    ),
+    dict(
+        name="season_hundred",
+        prompt="Name a batter who scored an IPL century in the {season} season.",
+        grid={"season": "SEASONS"},
+        sql="""
+        SELECT c.batter_id AS answer_key, p.name AS display_name
+        FROM (
+            SELECT d.batter_id
+            FROM deliveries d
+            JOIN matches m ON m.match_id = d.match_id
+            WHERE m.season = %(season)s AND NOT d.is_super_over
+            GROUP BY d.match_id, d.innings_no, d.batter_id
+            HAVING SUM(d.runs_batter) >= 100
+        ) c
+        JOIN players p ON p.player_id = c.batter_id
+        GROUP BY c.batter_id, p.name
+        """,
+    ),
+    dict(
+        name="season_runs",
+        prompt="Name a batter who scored {n} or more runs in the {season} IPL season.",
+        grid={"season": "SEASONS", "n": [400, 500, 600, 700]},
+        sql="""
+        SELECT d.batter_id AS answer_key, p.name AS display_name
+        FROM deliveries d
+        JOIN matches m ON m.match_id = d.match_id
+        JOIN players p ON p.player_id = d.batter_id
+        WHERE m.season = %(season)s AND NOT d.is_super_over
+        GROUP BY d.batter_id, p.name
+        HAVING SUM(d.runs_batter) >= %(n)s
+        """,
+    ),
+    dict(
+        name="season_sixes",
+        prompt="Name a batter who hit {n} or more sixes in the {season} IPL season.",
+        grid={"season": "SEASONS", "n": [15, 20, 25, 30, 40]},
+        sql="""
+        SELECT d.batter_id AS answer_key, p.name AS display_name
+        FROM deliveries d
+        JOIN matches m ON m.match_id = d.match_id
+        JOIN players p ON p.player_id = d.batter_id
+        WHERE m.season = %(season)s AND NOT d.is_super_over AND d.runs_batter = 6
+        GROUP BY d.batter_id, p.name
+        HAVING COUNT(*) >= %(n)s
+        """,
+    ),
+    dict(
+        name="season_wickets",
+        prompt="Name a bowler who took {n} or more wickets in the {season} IPL season.",
+        grid={"season": "SEASONS", "n": [15, 20, 25]},
+        sql="""
+        SELECT d.bowler_id AS answer_key, p.name AS display_name
+        FROM deliveries d
+        JOIN matches m ON m.match_id = d.match_id
+        JOIN players p ON p.player_id = d.bowler_id
+        WHERE m.season = %(season)s AND d.is_wicket AND NOT d.is_super_over
+          AND """ + WK + """
+        GROUP BY d.bowler_id, p.name
+        HAVING COUNT(*) >= %(n)s
+        """,
+    ),
+    dict(
+        name="pom_count",
+        prompt="Name a player who has won Player of the Match {n} or more times in the IPL.",
+        grid={"n": [5, 8, 10, 12, 15]},
+        sql="""
+        SELECT m.player_of_match_id AS answer_key, p.name AS display_name
+        FROM matches m
+        JOIN players p ON p.player_id = m.player_of_match_id
+        GROUP BY m.player_of_match_id, p.name
+        HAVING COUNT(*) >= %(n)s
+        """,
+    ),
+]
+
+
+def make_slug(name, params):
+    raw = name + "-" + "-".join(str(v) for v in params.values())
+    return re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
+
+
+def difficulty(n):
+    return "hard" if n <= 8 else "medium" if n <= 15 else "easy"
+
+
+def jaccard(a, b):
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
+def main():
+    conn = psycopg2.connect(DB_DSN)
+    conn.autocommit = True
+    cur = conn.cursor()
+
+    cur.execute("SELECT DISTINCT franchise FROM team_names ORDER BY 1")
+    teams = [r[0] for r in cur.fetchall()]
+    cur.execute("SELECT DISTINCT season FROM matches ORDER BY 1")
+    seasons = [r[0] for r in cur.fetchall() if r[0] not in EXCLUDE_SEASONS]
+    lists = {"TEAMS": teams, "SEASONS": seasons}
+
+    # Cricsheet labels some seasons '2007/08', '2009/10', '2020/21'.
+    # Players know them by the year the season started, so show that in prompts.
+    cur.execute("SELECT season, EXTRACT(YEAR FROM MIN(match_date))::int "
+                "FROM matches GROUP BY season")
+    season_year = dict(cur.fetchall())
+
+    cur.execute("SELECT slug FROM questions")
+    known_slugs = {r[0] for r in cur.fetchall()}
+
+    known_sets = []                     # answer sets of every existing question
+    cur.execute("SELECT question_id, array_agg(answer_key) FROM question_answers "
+                "GROUP BY question_id")
+    for _, keys in cur.fetchall():
+        known_sets.append(set(keys))
+
+    for t in TEMPLATES:
+        keys = list(t["grid"].keys())
+        options = [lists[v] if isinstance(v, str) else v for v in t["grid"].values()]
+        stats = dict(made=0, exists=0, too_few=0, too_many=0, duplicate=0)
+
+        for combo in itertools.product(*options):
+            params = dict(zip(keys, combo))
+            slug = make_slug(t["name"], params)
+            if slug in known_slugs:
+                stats["exists"] += 1
+                continue
+
+            cur.execute(t["sql"], params)
+            rows = cur.fetchall()
+            n = len(rows)
+            if n < MIN_ANSWERS:
+                stats["too_few"] += 1
+                continue
+            if n > MAX_ANSWERS:
+                stats["too_many"] += 1
+                continue
+
+            answer_set = {r[0] for r in rows}
+            if any(jaccard(answer_set, s) >= JACCARD_MAX for s in known_sets):
+                stats["duplicate"] += 1
+                continue
+
+            shown = dict(params)                 # what the player reads in the prompt
+            if "season" in shown:
+                shown["season"] = season_year[shown["season"]]
+
+            stored_sql = cur.mogrify(t["sql"], params).decode()   # standalone SQL
+            cur.execute(
+                "INSERT INTO questions (slug, prompt, answer_type, sql_query, "
+                "is_active, status, template, params, answer_count, difficulty) "
+                "VALUES (%s, %s, 'player', %s, FALSE, 'draft', %s, %s, %s, %s) "
+                "RETURNING question_id",
+                (slug, t["prompt"].format(**shown), stored_sql, t["name"],
+                 Json(params), n, difficulty(n)),
+            )
+            qid = cur.fetchone()[0]
+            cur.executemany(
+                "INSERT INTO question_answers (question_id, answer_key, display_name) "
+                "VALUES (%s, %s, %s)",
+                [(qid, r[0], r[1]) for r in rows],
+            )
+            known_slugs.add(slug)
+            known_sets.append(answer_set)
+            stats["made"] += 1
+
+        print(f"{t['name']:15} {stats}")
+
+    conn.close()
+
+
+if __name__ == "__main__":
+    main()
