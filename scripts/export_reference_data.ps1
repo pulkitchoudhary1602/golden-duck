@@ -22,7 +22,7 @@ Notes
 - player_tiers and answer_features are exported as they are: run
   scripts\assign_tiers.py first if deliveries, TIER_CUTS or overrides changed.
   questions carry axis and expected_single_share; question_answers carry tier_override.
-- Size: about 0.9 MB without deliveries, about 25 MB with them (Dec 2026 data).
+- Size: about 1.8 MB without deliveries, about 25 MB with them (Dec 2026 data).
 #>
 param(
     [string]$Out = "data\reference.sql",

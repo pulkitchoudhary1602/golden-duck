@@ -97,10 +97,12 @@ Run them in this order. `scripts\apply_sql_files.ps1` does exactly this. Every f
 | 17 | `017_answer_tiers.sql` | schema: `player_tiers`, `questions.axis`, `question_answers.tier_override`, `answer_features`, `submissions.tier` / `tier_version` |
 | 18 | `018_season_activity.sql` | schema: `player_season_activity`, `activity_recent` columns (refreshed from `deliveries` locally only) |
 | 19 | `019_tier_overrides.sql` | schema: `player_tier_override`, `questions.expected_single_share`, `answer_features.tier_source` |
-| 20 | `020_player_tier_override_seed.sql` | **reference data** (the 7 reviewed player overrides; the import reloads the table from your local copy) |
+| 20 | `020_player_tier_override_seed.sql` | **reference data** (the first 7 reviewed player overrides; the import reloads the table from your local copy) |
 | 21 | `021_drop_final_scoring.sql` | schema: drops `submissions.final_points` and `scored_days` (copies any finalized score into `points` first). Re-running 013 then 021 ends in the same state. |
 | 22 | `022_practice.sql` | schema: `questions.category` (all existing questions backfilled as `ipl`), `practice_sets`, `practice_set_questions`, `mode` and `practice_set_id` on `submissions` and `attempts` (practice rows have no `play_date`) |
 | 23 | `023_match_stage_miss_mode.sql` | schema: `matches.stage` (Cricsheet's "Final", "Qualifier 1", …; locally, re-run `scripts\load_matches.py` to fill it, and it travels with `matches` in the reference data), `match_misses.mode` (daily / practice) |
+| 24 | `024_retired_player_overrides.sql` | **reference data** (tier overrides for 8 iconic retired players; ON CONFLICT DO NOTHING; the import reloads the table from your local copy). Run `assign_tiers.py` after applying it locally. |
+| 25 | `025_retired_player_overrides_2.sql` | **reference data** (11 more overrides for 8 retired players, and one-line notes for 024's rows; ON CONFLICT DO NOTHING, and a note is only rewritten while it still has 024's original generic text; the import reloads the table from your local copy). Run `assign_tiers.py` after applying it locally. |
 
 Files 016-020 are new with answer tiers. On an existing database (your local one) run `apply_sql_files.ps1`, then `assign_tiers.py` (below) before exporting.
 
@@ -132,7 +134,11 @@ $env:PROD_DB = "<External Database URL>"
 powershell -ExecutionPolicy Bypass -File scripts\apply_sql_files.ps1 -DatabaseUrl $env:PROD_DB
 powershell -ExecutionPolicy Bypass -File scripts\import_reference_data.ps1 -DatabaseUrl $env:PROD_DB
 ```
-The import runs as a single transaction. It refuses if the database already has users or submissions, so it can't wipe a live game. When it finishes it prints row counts: about 964 players, 1740 aliases, 352 approved questions, 804 activity rows, 3337 season activity rows, 2892 player_tiers, 7 player overrides, 6475 answer_features and 0 `questions_without_axis`.
+The import runs as a single transaction. It refuses if the database already has users or submissions, so it can't wipe a live game. When it finishes it prints row counts. They should equal what your local database holds, which this prints (run it locally, before or after the import):
+```powershell
+docker exec goldenduck-db psql -U app -d goldenduck -c "SELECT (SELECT COUNT(*) FROM players) AS players, (SELECT COUNT(*) FROM aliases) AS aliases, (SELECT COUNT(*) FROM questions WHERE status = 'approved') AS approved_questions, (SELECT COUNT(*) FROM player_activity) AS activity, (SELECT COUNT(*) FROM player_season_activity) AS season_activity, (SELECT COUNT(*) FROM player_tiers) AS player_tiers, (SELECT COUNT(*) FROM player_tier_override) AS player_overrides, (SELECT COUNT(*) FROM answer_features f JOIN questions q USING (question_id) WHERE q.status = 'approved') AS answer_features"
+```
+At the time of writing that was 964 players, 1740 aliases, about 377 approved questions, 804 activity rows, 3337 season activity rows, 2892 player_tiers, 34 player overrides and 6847 answer_features. `questions_without_axis` must be 0. (`answer_features` counts only approved questions, because the import drops the others.)
 
 **5. Back in Render:** open `golden-duck-api` and choose **Manual Deploy → Deploy latest commit**, or **Restart**. The API loads players and aliases once at startup, so it must start *after* the import.
 
@@ -165,7 +171,11 @@ Replace `<url>` with the service URL, e.g. `https://golden-duck-api.onrender.com
 1. **Environment variables:** on the `golden-duck-api` page, under **Environment**, `DATABASE_URL` and `REDIS_URL` are set by the Blueprint. Don't set `PORT`.
 2. **Health:** `Invoke-RestMethod <url>/health` should return:
    - `db: ok`, `redis: ok`
-   - `approved_questions` about 352
+   - `approved_questions` equal to your local count of approved questions (about 377 at the time of writing). Print the current number locally with:
+     ```powershell
+     docker exec goldenduck-db psql -U app -d goldenduck -tAc "SELECT COUNT(*) FROM questions WHERE status = 'approved'"
+     ```
+     It prints one number, e.g. `377`. If you approved questions after exporting, production has the count from the export, not the current one.
    - `today` set to today's IST date, and `today_set: True`
 
    If the database is unreachable, `/health` returns HTTP 503 and Render reports the service unhealthy.
@@ -297,4 +307,4 @@ Points come from the answer's tier, fixed at submit: Single 25, Double 50, Bound
 
 ## Known gap: adding questions after launch
 
-The import is for a new database only; it refuses once players exist. With 352 approved questions, about 50 days of sets go by before repeats begin (the 90-day cooldown then relaxes). Adding new questions to a live database will need a separate upsert script, which hasn't been built yet.
+The import is for a new database only; it refuses once players exist. Each day uses 7 approved questions, so the bank lasts its size divided by 7 in days before repeats begin (about 54 days with the 377 approved at the time of writing) (the 90-day cooldown then relaxes). Adding new questions to a live database will need a separate upsert script, which hasn't been built yet.
