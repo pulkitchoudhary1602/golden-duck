@@ -3,13 +3,23 @@ from datetime import date
 
 DAY_SIZE = 7
 COOLDOWN_DAYS = 90
-MAX_PER_DIFFICULTY = 4          # was 3; fewer "hard" questions exist now
+MAX_PER_DIFFICULTY = 4
 ORDER = {"easy": 0, "medium": 1, "hard": 2}
 
 # Season- or innings-specific templates. Casual fans find these harder,
 # so a day gets at most MAX_NARROW of them.
-NARROW = {"five_wkt_vs", "season_hundred", "season_runs", "season_sixes", "season_wickets"}
+NARROW = {
+    "five_wkt_vs", "season_hundred", "season_runs", "season_sixes", "season_wickets",
+    "topn_season_runs", "topn_season_wickets",
+}
 MAX_NARROW = 2
+
+# Top-N list questions: at most MAX_TOPN per day, so days don't feel samey.
+TOPN = {
+    "topn_team_runs", "topn_team_wickets", "topn_season_runs",
+    "topn_season_wickets", "topn_sixes_team", "topn_ducks",
+}
+MAX_TOPN = 2
 
 
 def _topic(params):
@@ -55,18 +65,33 @@ def ensure_day(conn, play_date: date) -> int:
 
             chosen = []
 
-            def varied(c):
+            def narrow_ok(c):
                 if c["tpl"] in NARROW and \
                         sum(1 for x in chosen if x["tpl"] in NARROW) >= MAX_NARROW:
                     return False
+                if c["tpl"] in TOPN and \
+                        sum(1 for x in chosen if x["tpl"] in TOPN) >= MAX_TOPN:
+                    return False
+                return True
+
+            def distinct(c):
                 if any(c["key"] == x["key"] for x in chosen):
                     return False
-                if c["topic"] and any(c["topic"] == x["topic"] for x in chosen):
-                    return False
+                return not (c["topic"] and any(c["topic"] == x["topic"] for x in chosen))
+
+            def diff_ok(c):
                 return sum(1 for x in chosen if x["diff"] == c["diff"]) < MAX_PER_DIFFICULTY
 
-            # pass 1: cooldown + variety, pass 2: relax variety, pass 3: relax cooldown
-            for need_cool, need_var in ((True, True), (True, False), (False, False)):
+            # passes: (cooldown, distinct template/topic, difficulty cap, narrow/top-N caps).
+            # Relaxed in this order: difficulty cap, then topic variety, then cooldown,
+            # and the narrow/top-N caps only as a last resort.
+            for need_cool, need_distinct, need_diff, need_narrow in (
+                (True, True, True, True),
+                (True, True, False, True),
+                (True, False, False, True),
+                (False, False, False, True),
+                (False, False, False, False),
+            ):
                 for c in cands:
                     if len(chosen) >= DAY_SIZE:
                         break
@@ -74,7 +99,11 @@ def ensure_day(conn, play_date: date) -> int:
                         continue
                     if need_cool and not cooled(c):
                         continue
-                    if need_var and not varied(c):
+                    if need_distinct and not distinct(c):
+                        continue
+                    if need_diff and not diff_ok(c):
+                        continue
+                    if need_narrow and not narrow_ok(c):
                         continue
                     chosen.append(c)
 

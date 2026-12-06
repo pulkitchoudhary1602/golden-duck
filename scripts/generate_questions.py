@@ -35,6 +35,33 @@ PLAYED_FOR = """
         JOIN players p ON p.player_id = x.pid
         """
 
+
+def TOPN(inner):
+    """Wrap a query returning (pid, val) into "everyone ranked in the top n".
+    RANK() keeps ties at the cut-off: if two players share 10th, both count,
+    so a top-10 list can have more than 10 answers."""
+    return f"""
+        SELECT r.pid AS answer_key, p.name AS display_name
+        FROM (
+            SELECT v.pid, v.val, RANK() OVER (ORDER BY v.val DESC) AS rk
+            FROM ({inner}) v
+        ) r
+        JOIN players p ON p.player_id = r.pid
+        WHERE r.rk <= %(n)s
+        """
+
+
+def TOPN_MAX(params):
+    """Answer cap for a top-n list: room for ties (top 5 -> 8, 10 -> 14, 15 -> 20)."""
+    return params["n"] + 2 + params["n"] // 5
+
+
+# The bowler's franchise is whichever side is not batting.
+BOWLING_TEAM = """
+            JOIN matches m ON m.match_id = d.match_id
+            JOIN team_names t ON t.raw_name =
+                 CASE WHEN m.team1 = d.batting_team THEN m.team2 ELSE m.team1 END"""
+
 TEMPLATES = [
     # ---------- broad: anyone who follows the IPL can name one ----------
     dict(
@@ -196,6 +223,94 @@ TEMPLATES = [
         HAVING COUNT(*) >= %(n)s
         """,
     ),
+    # ---------- top-n: superlatives turned into lists (the rollout caps these) ----------
+    dict(
+        name="topn_team_runs",
+        prompt="Name a player in the top {n} run-scorers for {team} in the IPL.",
+        grid={"team": "TEAMS", "n": [5, 10, 15]},
+        max=TOPN_MAX,
+        sql=TOPN("""
+            SELECT d.batter_id AS pid, SUM(d.runs_batter) AS val
+            FROM deliveries d
+            JOIN team_names t ON t.raw_name = d.batting_team
+            WHERE t.franchise = %(team)s AND NOT d.is_super_over
+            GROUP BY d.batter_id"""),
+    ),
+    dict(
+        name="topn_team_wickets",
+        prompt="Name a player in the top {n} wicket-takers for {team} in the IPL.",
+        grid={"team": "TEAMS", "n": [5, 10, 15]},
+        max=TOPN_MAX,
+        sql=TOPN("""
+            SELECT d.bowler_id AS pid, COUNT(*) AS val
+            FROM deliveries d""" + BOWLING_TEAM + """
+            WHERE d.is_wicket AND NOT d.is_super_over AND """ + WK + """
+              AND t.franchise = %(team)s
+            GROUP BY d.bowler_id"""),
+    ),
+    dict(
+        name="topn_season_runs",
+        prompt="Name a player in the top {n} run-scorers of the {season} IPL season.",
+        grid={"season": "SEASONS", "n": [5, 10]},
+        max=TOPN_MAX,
+        sql=TOPN("""
+            SELECT d.batter_id AS pid, SUM(d.runs_batter) AS val
+            FROM deliveries d
+            JOIN matches m ON m.match_id = d.match_id
+            WHERE m.season = %(season)s AND NOT d.is_super_over
+            GROUP BY d.batter_id"""),
+    ),
+    dict(
+        name="topn_season_wickets",
+        prompt="Name a player in the top {n} wicket-takers of the {season} IPL season.",
+        grid={"season": "SEASONS", "n": [5, 10]},
+        max=TOPN_MAX,
+        sql=TOPN("""
+            SELECT d.bowler_id AS pid, COUNT(*) AS val
+            FROM deliveries d
+            JOIN matches m ON m.match_id = d.match_id
+            WHERE m.season = %(season)s AND d.is_wicket AND NOT d.is_super_over
+              AND """ + WK + """
+            GROUP BY d.bowler_id"""),
+    ),
+    dict(
+        name="topn_sixes_team",
+        prompt="Name a player in the top {n} six-hitters for {team} in the IPL.",
+        grid={"team": "TEAMS", "n": [5, 10]},
+        max=TOPN_MAX,
+        sql=TOPN("""
+            SELECT d.batter_id AS pid, COUNT(*) AS val
+            FROM deliveries d
+            JOIN team_names t ON t.raw_name = d.batting_team
+            WHERE t.franchise = %(team)s AND NOT d.is_super_over AND d.runs_batter = 6
+            GROUP BY d.batter_id"""),
+    ),
+    dict(
+        # A duck is any dismissal for 0 in an innings, including a run out
+        # without facing a ball. Retired hurt is not a dismissal.
+        name="topn_ducks",
+        prompt="Name a player in the top {n} for most ducks (out for 0) in the IPL.",
+        grid={"n": [5, 10, 15]},
+        max=TOPN_MAX,
+        sql=TOPN("""
+            SELECT o.player_out_id AS pid, COUNT(*) AS val
+            FROM (
+                SELECT DISTINCT d.match_id, d.innings_no, d.player_out_id
+                FROM deliveries d
+                WHERE d.is_wicket AND NOT d.is_super_over
+                  AND d.player_out_id IS NOT NULL
+                  AND d.wicket_kind <> 'retired hurt'
+            ) o
+            LEFT JOIN (
+                SELECT d.match_id, d.innings_no, d.batter_id, SUM(d.runs_batter) AS runs
+                FROM deliveries d
+                WHERE NOT d.is_super_over
+                GROUP BY d.match_id, d.innings_no, d.batter_id
+            ) s ON s.match_id = o.match_id AND s.innings_no = o.innings_no
+               AND s.batter_id = o.player_out_id
+            WHERE COALESCE(s.runs, 0) = 0
+            GROUP BY o.player_out_id"""),
+    ),
 ]
 
 
@@ -237,7 +352,6 @@ def main():
         known_sets.append(set(keys))
 
     for t in TEMPLATES:
-        cap = t.get("max", MAX_ANSWERS)
         keys = list(t["grid"].keys())
         options = [lists[v] if isinstance(v, str) else v for v in t["grid"].values()]
         stats = dict(made=0, exists=0, too_few=0, too_many=0, obscure=0, duplicate=0)
@@ -252,6 +366,9 @@ def main():
             cur.execute(t["sql"], params)
             rows = cur.fetchall()
             n = len(rows)
+            cap = t.get("max", MAX_ANSWERS)
+            if callable(cap):                     # top-n caps depend on n
+                cap = cap(params)
             if n < MIN_ANSWERS:
                 stats["too_few"] += 1
                 continue
@@ -292,7 +409,7 @@ def main():
             known_sets.append(answer_set)
             stats["made"] += 1
 
-        print(f"{t['name']:18} {stats}")
+        print(f"{t['name']:20} {stats}")
 
     conn.close()
 
