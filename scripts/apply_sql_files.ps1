@@ -31,7 +31,12 @@ $files = @(
     "012_username_ci.sql",              # schema: case-insensitive unique usernames
     "013_final_scoring.sql",            # schema: submissions.final_points, scored_days
     "014_deliveries_batting_team.sql",  # schema: deliveries.batting_team
-    "015_player_activity.sql"           # schema: player_activity (filled locally, imported in production)
+    "015_player_activity.sql",          # schema: player_activity (filled locally, imported in production)
+    "016_player_activity_split.sql",    # schema: player_activity.batting/bowling (filled locally)
+    "017_answer_tiers.sql",             # schema: player_tiers, questions.axis, tier_override, answer_features, submissions.tier
+    "018_season_activity.sql",          # schema: player_season_activity (filled locally), activity_recent columns
+    "019_tier_overrides.sql",           # schema: player_tier_override, questions.expected_single_share, answer_features.tier_source
+    "020_player_tier_override_seed.sql" # reference data: reviewed player overrides (reloaded by the import)
 )
 
 foreach ($f in $files) {

@@ -54,7 +54,10 @@ uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --f
 `scripts\export_reference_data.ps1` dumps these tables from your local database:
 - `players`, `aliases`, `matches`, `team_names`
 - `questions` and `question_answers` (the import keeps only approved questions)
-- `player_activity`
+- `player_activity` and `player_season_activity` (activity per player, lifetime and per season)
+- `player_tiers`, `player_tier_override` and `answer_features` (answer tiers; see "Answer tiers" below)
+
+`questions` carries `axis` and `expected_single_share`, and `question_answers` carries `tier_override`, so those travel with them.
 
 It never dumps `users`, `submissions`, `attempts`, `match_misses`, `answer_stats`, `daily_sets` or `scored_days`.
 
@@ -62,7 +65,7 @@ It never dumps `users`, `submissions`, `attempts`, `match_misses`, `answer_stats
 
 | Dump | Size | Gzipped |
 |---|---|---|
-| Without deliveries (default) | 0.8 MB | 0.1 MB |
+| Without deliveries (default) | 1.8 MB | 0.3 MB |
 | With deliveries (`-IncludeDeliveries`) | 25 MB | 2.2 MB |
 
 Locally, `deliveries` takes up 46 MB including indexes.
@@ -90,6 +93,13 @@ Run them in this order. `scripts\apply_sql_files.ps1` does exactly this. Every f
 | 13 | `013_final_scoring.sql` | schema |
 | 14 | `014_deliveries_batting_team.sql` | schema (new: the column existed locally but no file created it) |
 | 15 | `015_player_activity.sql` | schema (it also refreshes the counts when `deliveries` has rows, i.e. locally only) |
+| 16 | `016_player_activity_split.sql` | schema: `player_activity.batting` / `bowling` (refreshed from `deliveries` locally only) |
+| 17 | `017_answer_tiers.sql` | schema: `player_tiers`, `questions.axis`, `question_answers.tier_override`, `answer_features`, `submissions.tier` / `tier_version` |
+| 18 | `018_season_activity.sql` | schema: `player_season_activity`, `activity_recent` columns (refreshed from `deliveries` locally only) |
+| 19 | `019_tier_overrides.sql` | schema: `player_tier_override`, `questions.expected_single_share`, `answer_features.tier_source` |
+| 20 | `020_player_tier_override_seed.sql` | **reference data** (the 7 reviewed player overrides; the import reloads the table from your local copy) |
+
+Files 016-020 are new with answer tiers. On an existing database (your local one) run `apply_sql_files.ps1`, then `assign_tiers.py` (below) before exporting.
 
 When you add a file later, add it to `apply_sql_files.ps1` and to this table.
 
@@ -104,7 +114,7 @@ All commands run from the repo root in Windows PowerShell. Keep the local `golde
 powershell -ExecutionPolicy Bypass -File scripts\apply_sql_files.ps1
 powershell -ExecutionPolicy Bypass -File scripts\export_reference_data.ps1
 ```
-This writes `data\reference.sql`, about 0.8 MB. `data\` is git-ignored.
+Before exporting, make sure tiers are current: `backend\.venv\Scripts\python.exe scripts\assign_tiers.py` (needed after new deliveries, a change to `TIER_CUTS` or overrides; the export warns when an approved question has no `answer_features`). This writes `data\reference.sql`, about 1.8 MB. `data\` is git-ignored.
 
 **2. Push the repo to GitHub** (you commit and push yourself).
 
@@ -119,7 +129,7 @@ $env:PROD_DB = "<External Database URL>"
 powershell -ExecutionPolicy Bypass -File scripts\apply_sql_files.ps1 -DatabaseUrl $env:PROD_DB
 powershell -ExecutionPolicy Bypass -File scripts\import_reference_data.ps1 -DatabaseUrl $env:PROD_DB
 ```
-The import runs as a single transaction. It refuses if the database already has users or submissions, so it can't wipe a live game. When it finishes it prints row counts: about 964 players, 1740 aliases, 352 approved questions and 804 activity rows.
+The import runs as a single transaction. It refuses if the database already has users or submissions, so it can't wipe a live game. When it finishes it prints row counts: about 964 players, 1740 aliases, 352 approved questions, 804 activity rows, 3337 season activity rows, 2892 player_tiers, 7 player overrides, 6474 answer_features and 0 `questions_without_axis`.
 
 **5. Back in Render:** open `golden-duck-api` and choose **Manual Deploy → Deploy latest commit**, or **Restart**. The API loads players and aliases once at startup, so it must start *after* the import.
 
@@ -161,8 +171,8 @@ Replace `<url>` with the service URL, e.g. `https://golden-duck-api.onrender.com
 3. **Today's set:** `(Invoke-RestMethod <url>/daily).questions.Count` should be 7.
 4. **One test play:**
    1. Open `<url>` and play all 7 questions under the name `test_golive`.
-   2. The results screen should show "Provisional: final scores are set after midnight IST…".
-   3. Optionally run the API tests against production: `backend\.venv\Scripts\python.exe scripts\try_auth.py <url>`. Expect 28/28.
+   2. Each correct answer shows its tier and points (e.g. "Boundary, +75"), and the results table shows the same; there is no "Provisional" line any more.
+   3. Optionally run the API tests against production: `backend\.venv\Scripts\python.exe scripts\try_auth.py <url>`. Expect 30/30.
 5. **Rate limit behind the proxy:** `backend\.venv\Scripts\python.exe scripts\try_proxy_ip.py <url>`
    - Round 1 must PASS (some 429s).
    - Round 2 shows WARN until the fix in "TODO after first deploy" is in.
@@ -173,7 +183,7 @@ Replace `<url>` with the service URL, e.g. `https://golden-duck-api.onrender.com
    $env:DATABASE_URL = $env:PROD_DB
    backend\.venv\Scripts\python.exe scripts\finalize_day.py
    ```
-   Opening yesterday's results should show "Final scores for this day."
+   Points no longer change at finalize (they are final at submit); finalize only records the day in `scored_days`.
 7. **Remove test players:**
    1. Point the cleanup script at production; it's a dry run first. With `$env:DATABASE_URL = $env:PROD_DB` still set: `backend\.venv\Scripts\python.exe scripts\clean_test_data.py`
    2. Check the list, then run the same command with `--yes`.
@@ -187,6 +197,7 @@ Replace `<url>` with the service URL, e.g. `https://golden-duck-api.onrender.com
   - On the `golden-duck-api` page, open **Events**, pick the last good deploy and choose **Rollback**.
   - Or revert the commit and push.
 - **Schema:** every numbered file only adds tables or columns, and never drops or rewrites anything. Older code runs fine on the newer schema, so roll back code only and leave the schema alone. Don't drop columns to "undo" a file.
+- **Answer tiers:** rolling the code back to before answer tiers brings back rarity scoring, whose finalize job rescores closed days from `answer_stats`. Days played under tiers would then get rarity points in `final_points`. If you must roll back past tiers, do it before the 00:30 IST finalize run, or accept the rescoring.
 - **Before risky changes:** take a backup. The free database has none.
   ```powershell
   docker exec goldenduck-db pg_dump $env:PROD_DB -Fc -f /tmp/prod.dump
@@ -275,6 +286,16 @@ The app reads its database only from `DATABASE_URL`. Any **Postgres 16** works (
 **Connection poolers** (for example Supabase or Neon pooled URLs) are fine. The app opens a short-lived connection per request and uses only transaction-level advisory locks (`pg_advisory_xact_lock`), which work in transaction pooling mode.
 
 `REDIS_URL` can be swapped the same way, to any Redis-compatible service. Only rate-limit counters live there, and if Redis is unreachable, rate limiting fails open.
+
+## Answer tiers: how they are built and changed
+
+Points come from the answer's tier, fixed at submit: Single 25, Double 50, Boundary 75, Maximum 100 (labels in `backend\app\tiers.py`, `TIER_LABELS`). Production only reads the tables; all tier work happens locally, then travels with the reference data.
+
+- **Effective tier**, first that applies: `question_answers.tier_override` (one answer to one question, `scripts\set_tier.py`), then `player_tier_override` for the question's axis (`scripts\set_player_tier.py`), then the ranked tier in `player_tiers`.
+- **Ranked tier:** players ranked per axis (batting, bowling, overall) by recency-weighted activity (`player_activity` + `player_season_activity`, last 3 completed seasons), cut at `TIER_CUTS`.
+- **Rebuild after changing deliveries, cuts or overrides:** `backend\.venv\Scripts\python.exe scripts\assign_tiers.py`. It rewrites `player_tiers`, `answer_features` and `questions.expected_single_share` and prints odd cases (famous players in Maximum, flat questions).
+- **Calibrate from real play:** `scripts\tier_report.py` against production (`$env:DATABASE_URL = $env:PROD_DB`), read-only.
+- **Getting a change to a live database:** the import refuses once players exist, so a tier change after launch needs the same upsert script as new questions (see the next section). Every submission stores its `tier` and `tier_version`, so past points never change.
 
 ## Known gap: adding questions after launch
 

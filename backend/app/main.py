@@ -13,11 +13,12 @@ from pydantic import BaseModel, Field
 from app.auth import ApiError, authorize, clean_username
 from app.clock import FINALIZE_AT, GAME_TZ, can_finalize, finalizes_at, today
 from app.config import DATABASE_URL as DB_DSN, REDIS_URL
-from app.finalize import finalize_day, finalize_pending, is_final, resolve_play_date
+from app.finalize import finalize_pending, resolve_play_date
 from app.matcher import PlayerIndex
 from app.ratelimit import SUBMIT_LIMITS, RateLimiter
 from app.rollout import ensure_day
 from app.submit import SubmitError, process_submission
+from app.tiers import label
 
 TIMER_SECONDS = 25
 BIN_SIZE = 25  # width of each score bucket in the distribution
@@ -204,24 +205,19 @@ def result(username: str, play_date: date | None = None,
                 cur.execute("SELECT username FROM users WHERE user_id = %s", (uid,))
                 username = cur.fetchone()[0]          # display casing (first typed)
 
-        # A closed past day that nobody has finalized yet (e.g. the host slept
-        # through 00:30): finalize it now. finalize_day refuses open days.
-        with conn.cursor() as cur:
-            final = is_final(cur, play_date)
-        conn.rollback()
-        if not final and can_finalize(play_date):
-            final = finalize_day(conn, play_date)["status"] in ("finalized", "already", "empty")
-        # Final days use final_points; today (or an open day) uses provisional points.
-        # These are fixed strings, never user input.
-        PTS = "COALESCE(final_points, points)" if final else "points"
-        S_PTS = "COALESCE(s.final_points, s.points)" if final else "s.points"
+        # Points are final at submit time; a day is "final" once it has closed (no
+        # more answers can arrive, so the percentile stops moving). COALESCE keeps
+        # rows from the old rarity scoring readable. Fixed strings, never user input.
+        final = can_finalize(play_date)
+        PTS = "COALESCE(final_points, points)"
+        S_PTS = "COALESCE(s.final_points, s.points)"
 
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
                 "SELECT ds.position, q.prompt, s.raw_answer, s.matched_key, "
                 "       COALESCE(p.full_name, p.name) AS counted_as, "
                 "       s.match_method, s.is_valid, " + S_PTS + " AS points, "
-                "       s.points AS provisional_points "
+                "       s.tier "
                 "FROM daily_sets ds "
                 "JOIN questions q USING (question_id) "
                 "LEFT JOIN submissions s ON s.question_id = ds.question_id "
@@ -273,8 +269,9 @@ def result(username: str, play_date: date | None = None,
             "counted_as": r["counted_as"],
             "match_method": r["match_method"],
             "is_valid": r["is_valid"],
-            "points": r["points"] or 0,                       # final if the day is final
-            "provisional_points": r["provisional_points"] or 0,   # shown at submit time
+            "points": r["points"] or 0,                       # final since submit
+            "tier": r["tier"],                                # None: no valid answer
+            "tier_label": label(r["tier"]),
         }
         for r in rows
     ]

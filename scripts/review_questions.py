@@ -1,9 +1,11 @@
 import sys
+from pathlib import Path
 
 import psycopg2
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+from app.tiers import answer_tiers, compact_tiers  # noqa: E402
 from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
-SHOW_NAMES = 40   # list at most this many answers per question
 
 
 def main():
@@ -13,7 +15,7 @@ def main():
     cur = conn.cursor()
 
     cur.execute(
-        "SELECT question_id, prompt, answer_count, difficulty, fame FROM questions "
+        "SELECT question_id, prompt, answer_count, difficulty, fame, axis FROM questions "
         "WHERE status = 'draft' ORDER BY template, question_id LIMIT %s", (limit,))
     drafts = cur.fetchall()
     if not drafts:
@@ -22,15 +24,16 @@ def main():
         return
 
     approve_all = False
-    for i, (qid, prompt, n, diff, fame) in enumerate(drafts, start=1):
-        cur.execute("SELECT display_name FROM question_answers WHERE question_id = %s "
-                    "ORDER BY display_name", (qid,))
-        names = [r[0] for r in cur.fetchall()]
-        shown = ", ".join(names[:SHOW_NAMES])
-        if len(names) > SHOW_NAMES:
-            shown += f" ... (+{len(names) - SHOW_NAMES} more)"
-        print(f"\n[{i}/{len(drafts)}] {prompt}")
-        print(f"    {n} answers, {diff}, {fame} famous: {shown}")
+    for i, (qid, prompt, n, diff, fame, axis) in enumerate(drafts, start=1):
+        print(f"\n[{i}/{len(drafts)}] Q{qid} {prompt}")
+        print(f"    {n} answers, {diff}, {fame} famous, axis {axis or 'NOT SET'}")
+        if axis:     # every answer with its effective tier (override, else the rules)
+            print("    " + compact_tiers(answer_tiers(cur, qid)))
+        else:
+            cur.execute("SELECT display_name FROM question_answers WHERE question_id = %s "
+                        "ORDER BY display_name", (qid,))
+            print("    (no tiers until the axis is set): "
+                  + ", ".join(r[0] for r in cur.fetchall()))
 
         choice = "a" if approve_all else input(
             "    [a]pprove  [r]eject  [s]kip  [A]pprove rest  [q]uit > ").strip()

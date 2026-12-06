@@ -21,6 +21,15 @@ TOPN = {
 }
 MAX_TOPN = 2
 
+# Flat questions: nearly every answer would be a Single (expected_single_share, from
+# assign_tiers.py, above FLAT_THRESHOLD). At most MAX_FLAT per day.
+FLAT_THRESHOLD = 0.85
+MAX_FLAT = 1
+
+
+def _is_flat(c):
+    return c["flat"] is not None and c["flat"] > FLAT_THRESHOLD
+
 
 def _topic(params):
     if not params:
@@ -43,6 +52,7 @@ def ensure_day(conn, play_date: date) -> int:
 
             cur.execute(
                 "SELECT q.question_id, q.slug, q.template, q.params, q.difficulty, "
+                "  q.expected_single_share, "
                 "  (SELECT MAX(ds.play_date) FROM daily_sets ds "
                 "   WHERE ds.question_id = q.question_id AND ds.play_date < %s) "
                 "FROM questions q WHERE q.status = 'approved' AND q.is_active",
@@ -50,7 +60,7 @@ def ensure_day(conn, play_date: date) -> int:
             )
             cands = [
                 dict(qid=r[0], key=r[2] or r[1], tpl=r[2], topic=_topic(r[3]),
-                     diff=r[4] or "medium", last=r[5])
+                     diff=r[4] or "medium", flat=r[5], last=r[6])
                 for r in cur.fetchall()
             ]
             if not cands:
@@ -72,6 +82,8 @@ def ensure_day(conn, play_date: date) -> int:
                 if c["tpl"] in TOPN and \
                         sum(1 for x in chosen if x["tpl"] in TOPN) >= MAX_TOPN:
                     return False
+                if _is_flat(c) and sum(1 for x in chosen if _is_flat(x)) >= MAX_FLAT:
+                    return False
                 return True
 
             def distinct(c):
@@ -82,9 +94,9 @@ def ensure_day(conn, play_date: date) -> int:
             def diff_ok(c):
                 return sum(1 for x in chosen if x["diff"] == c["diff"]) < MAX_PER_DIFFICULTY
 
-            # passes: (cooldown, distinct template/topic, difficulty cap, narrow/top-N caps).
+            # passes: (cooldown, distinct template/topic, difficulty cap, narrow/top-N/flat caps).
             # Relaxed in this order: difficulty cap, then topic variety, then cooldown,
-            # and the narrow/top-N caps only as a last resort.
+            # and the narrow/top-N/flat caps only as a last resort.
             for need_cool, need_distinct, need_diff, need_narrow in (
                 (True, True, True, True),
                 (True, True, False, True),

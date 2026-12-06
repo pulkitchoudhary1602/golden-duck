@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
-failures = 0
+failures = passes = 0
 
 
 def call(method, path, body=None, token=None):
@@ -38,8 +38,9 @@ def call(method, path, body=None, token=None):
 
 
 def check(label, ok, extra=""):
-    global failures
+    global failures, passes
     failures += not ok
+    passes += bool(ok)
     print(f"{'PASS' if ok else 'FAIL'}  {label}" + (f"  ({extra})" if extra else ""))
 
 
@@ -160,11 +161,19 @@ def main():
                                        "play_date": (today + timedelta(days=1)).isoformat()}, token)
     check("an answer for tomorrow gets 400", s == 400, f"{s} {b}")
     s, b, _ = call("GET", f"/result?username={name}", token=token)
-    check("/result has final=false, finalizes_at and provisional_points today",
-          s == 200 and b.get("final") is False and "finalizes_at" in b
-          and all("provisional_points" in a for a in b.get("answers", [])), f"{s}")
+    answers = b.get("answers", [])
+    check("/result today: final=false, finalizes_at set",
+          s == 200 and b.get("final") is False and "finalizes_at" in b, f"{s}")
+    check("/result answers carry points, tier and tier_label; no provisional_points",
+          bool(answers) and all({"points", "tier", "tier_label"} <= set(a)
+                                and "provisional_points" not in a for a in answers),
+          f"{answers[:1]}")
+    old_day = (today - timedelta(days=3)).isoformat()
+    s, b, _ = call("GET", f"/result?username={name}&play_date={old_day}", token=token)
+    check("/result for a closed day has final=true", s == 200 and b.get("final") is True,
+          f"{s} {b.get('final')}")
 
-    print(f"\n{'ALL CHECKS PASSED' if not failures else f'{failures} CHECK(S) FAILED'}")
+    print(f"\n{passes}/{passes + failures} passed. {'ALL CHECKS PASSED' if not failures else f'{failures} CHECK(S) FAILED'}")
     sys.exit(1 if failures else 0)
 
 

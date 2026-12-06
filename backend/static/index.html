@@ -92,7 +92,6 @@
   #copyMsg { min-height: 20px; margin-top: 6px; }
   .note { color: #5a4a00; font-weight: 600; }
   .playing #feedback .note { color: #9fe3ff; }
-  .was { color: #999; font-size: 12px; font-weight: 400; }
   #yesterdayNote { margin-top: 10px; padding: 8px 10px; background: #fff8e1; border-radius: 8px; }
   #yesterdayNote:empty { display: none; }
   @media (max-width: 600px) {
@@ -177,7 +176,6 @@
   <h2 style="margin:4px 0 0">Your score: <span id="total">0</span> points</h2>
   <p class="big" id="percentileText"></p>
   <div class="muted" id="percentileNote"></div>
-  <div class="muted" id="finalNote"></div>
   <div class="muted" id="yesterdayNote"></div>
   <div id="curveBox"></div>
   <button id="copyResult" type="button">Copy result</button>
@@ -1359,7 +1357,8 @@ async function send(final) {
     if (r.status === "valid") {
       liveScore += r.points;
       $("liveScore").textContent = liveScore;
-      fb.innerHTML = `<p class="ok">✓ Correct: +${r.points} points</p>`;
+      const tierText = r.outcome && r.outcome.tier_label ? `${r.outcome.tier_label}, ` : "";
+      fb.innerHTML = `<p class="ok">✓ Correct: ${esc(tierText)}+${r.points}</p>`;
       sound.correct();
     } else {
       fb.innerHTML = `<p class="bad">✗ Incorrect · ${r.points} points</p>`;
@@ -1500,9 +1499,6 @@ async function showDone(note) {
       ? `Based on ${r.other_players} other ${r.other_players === 1 ? "player" : "players"} so far. This gets more accurate as more people play.`
       : `Compared with ${r.other_players} other players who finished today.`;
   }
-  $("finalNote").textContent = r.final
-    ? "Final scores for this day."
-    : "Provisional: final scores are set after midnight IST, when everyone's answers are in.";
   $("curveBox").innerHTML = r.other_players >= 10
     ? drawCurve(r.histogram, r.bin_size, r.total_points)
     : "";
@@ -1511,12 +1507,12 @@ async function showDone(note) {
     "<tr><th>Question</th><th>Your answer</th><th class='num'>Points</th></tr>" +
     r.answers.map(a => {
       const final = a.counted_as || a.your_answer || "No answer";
-      const was = r.final && a.answered && a.provisional_points !== a.points
-        ? ` <span class="was">(was ${a.provisional_points})</span>` : "";
+      // Tier label next to the points, e.g. "Boundary, +75" (older rows have no tier).
+      const pts = a.is_valid && a.tier_label ? `${esc(a.tier_label)}, +${a.points}` : `${a.points}`;
       const mark = !a.answered ? "" : a.is_valid
         ? `<span class="ok">✓</span> ` : `<span class="bad">✗</span> `;
       return `<tr><td><div class="q">Q${a.position}. ${esc(a.prompt)}</div></td>` +
-             `<td>${mark}${esc(final)}</td><td class="num">${a.points}${was}</td></tr>`;
+             `<td>${mark}${esc(final)}</td><td class="num">${pts}</td></tr>`;
     }).join("");
   showYesterday();
 }

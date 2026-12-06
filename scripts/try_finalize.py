@@ -1,6 +1,10 @@
-"""Check end-of-day rescoring against the real database, on fake past days.
+"""Check day closing against the real database, on fake past days.
 
-Usage (from the repo root):  python scripts\\try_finalize.py
+Usage (from the repo root):  backend\\.venv\\Scripts\\python.exe scripts\\try_finalize.py
+
+Points are final at submit (answer tiers), so finalize_day() only fills final_points
+for old rows that lack it and records the day in scored_days. This checks that, plus
+which day a submission counts for.
 
 Writes test rows only for 1999-01-01 / 1999-01-02 and users named test_fin_*, and
 removes them again (also at the start, in case an earlier run was interrupted).
@@ -19,15 +23,15 @@ from app.auth import ApiError  # noqa: E402
 from app.clock import GAME_TZ, today  # noqa: E402
 from app.config import DATABASE_URL  # noqa: E402
 from app.finalize import finalize_day, resolve_play_date  # noqa: E402
-from app.scoring import MIN_SAMPLE, PROVISIONAL_POINTS, rarity_points  # noqa: E402
 
-SMALL, BIG = date(1999, 1, 1), date(1999, 1, 2)
-failures = 0
+OLD, NEW = date(1999, 1, 1), date(1999, 1, 2)
+failures = passes = 0
 
 
 def check(label, ok, extra=""):
-    global failures
+    global failures, passes
     failures += not ok
+    passes += bool(ok)
     print(f"{'PASS' if ok else 'FAIL'}  {label}" + (f"  ({extra})" if extra else ""))
 
 
@@ -36,31 +40,32 @@ def ist(d, hh, mm):
 
 
 def cleanup(cur):
-    cur.execute("DELETE FROM submissions WHERE play_date IN (%s, %s)", (SMALL, BIG))
-    cur.execute("DELETE FROM scored_days WHERE play_date IN (%s, %s)", (SMALL, BIG))
+    cur.execute("DELETE FROM submissions WHERE play_date IN (%s, %s)", (OLD, NEW))
+    cur.execute("DELETE FROM scored_days WHERE play_date IN (%s, %s)", (OLD, NEW))
     cur.execute("DELETE FROM users WHERE username LIKE 'test\\_fin\\_%%'")
 
 
 def add(cur, day, qid, rows):
-    """rows: list of (label, matched_key or None, is_valid). Provisional points = 50/0."""
+    """rows: (label, points, final_points or None, tier or None). Returns {label: [ids]}."""
     ids = {}
-    for i, (label, key, valid) in enumerate(rows):
+    for i, (label, pts, final, tier) in enumerate(rows):
         cur.execute("INSERT INTO users (username) VALUES (%s) RETURNING user_id",
                     (f"test_fin_{day.day}_{i:03d}",))
         uid = cur.fetchone()[0]
+        valid = pts > 0
         cur.execute(
             "INSERT INTO submissions (user_id, play_date, question_id, raw_answer, matched_key, "
-            "match_method, is_valid, points, elapsed_ms) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING submission_id",
-            (uid, day, qid, label, key, "alias" if key else "unmatched", valid,
-             PROVISIONAL_POINTS if valid else 0, 25000 if label == "timeout" else 3000))
+            "match_method, is_valid, points, final_points, tier, tier_version, elapsed_ms) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 3000) RETURNING submission_id",
+            (uid, day, qid, label, "K" if valid else None, "alias" if valid else "unmatched",
+             valid, pts, final, tier, "rules-v1" if tier else None))
         ids.setdefault(label, []).append(cur.fetchone()[0])
     return ids
 
 
 def finals(cur, ids):
-    cur.execute("SELECT submission_id, final_points FROM submissions WHERE submission_id = ANY(%s)",
-                ([i for v in ids.values() for i in v],))
+    cur.execute("SELECT submission_id, final_points FROM submissions "
+                "WHERE submission_id = ANY(%s)", ([i for v in ids.values() for i in v],))
     return dict(cur.fetchall())
 
 
@@ -72,59 +77,49 @@ def main():
         cur.execute("SELECT question_id FROM questions ORDER BY question_id LIMIT 1")
         qid = cur.fetchone()[0]
     try:
-        # ---- 1. small day: under MIN_SAMPLE valid answers -> everyone gets 50 ----
+        # ---- 1. old-style day (rarity era): final_points missing -> copied from points ----
         with conn:
-            small = add(cur, SMALL, qid, [("common", "K_A", True)] * 7 + [("rare", "K_B", True)] * 2
-                        + [("wrong", "K_X", False), ("timeout", None, False)])
-        r = finalize_day(conn, SMALL)
-        f = finals(cur, small)
-        check(f"under {MIN_SAMPLE} valid answers: every valid answer gets {PROVISIONAL_POINTS}",
-              r["status"] == "finalized" and
-              all(f[i] == PROVISIONAL_POINTS for i in small["common"] + small["rare"]), f"{r}")
-        check("invalid and timed-out answers score 0",
-              all(f[i] == 0 for i in small["wrong"] + small["timeout"]))
+            old = add(cur, OLD, qid, [("old50", 50, None, None)] * 3 + [("old0", 0, None, None)])
+        r = finalize_day(conn, OLD)
+        f = finals(cur, old)
+        check("old rows without final_points get final_points = points",
+              r["status"] == "finalized" and r["filled_final_points"] == 4
+              and all(f[i] == 50 for i in old["old50"]) and f[old["old0"][0]] == 0, f"{r}")
 
-        # ---- 2. big day: 30+ valid answers -> real rarity points ----
-        rows = ([("common", "K_A", True)] * 30 + [("mid", "K_B", True)] * 8
-                + [("rare", "K_C", True)] * 2 + [("wrong", "K_X", False)] * 2
-                + [("timeout", None, False)])
+        # ---- 2. tier-era day: final_points already set at submit -> unchanged ----
+        rows = ([("single", 25, 25, "common")] * 5 + [("boundary", 75, 75, "rare")] * 2
+                + [("max", 100, 100, "legendary"), ("wrong", 0, 0, None)])
         with conn:
-            big = add(cur, BIG, qid, rows)
-        r = finalize_day(conn, BIG)
-        f = finals(cur, big)
-        pa, pb, pc = (f[big[k][0]] for k in ("common", "mid", "rare"))
-        check("30+ valid answers: points follow rarity_points on the final shares",
-              (pa, pb, pc) == (rarity_points(30, 40), rarity_points(8, 40), rarity_points(2, 40)),
-              f"common={pa} mid={pb} rare={pc}")
-        check("rare answers score higher (rare > mid > common)", pc > pb > pa, f"{pc} > {pb} > {pa}")
-        check("everyone with the same answer gets the same points",
-              len({f[i] for i in big["common"]}) == 1)
-        check("invalid and timed-out answers score 0 on a big day",
-              all(f[i] == 0 for i in big["wrong"] + big["timeout"]))
-        cur.execute("SELECT players, submissions FROM scored_days WHERE play_date = %s", (BIG,))
-        check("scored_days row written", cur.fetchone() == (len(rows), len(rows)))
+            new = add(cur, NEW, qid, rows)
+            before = finals(cur, new)
+        r = finalize_day(conn, NEW)
+        check("tier-era day: finalize changes no points", r["status"] == "finalized"
+              and r["filled_final_points"] == 0 and finals(cur, new) == before, f"{r}")
+        cur.execute("SELECT players, submissions FROM scored_days WHERE play_date = %s", (NEW,))
+        check("scored_days row written (players, submissions)",
+              cur.fetchone() == (len(rows), len(rows)))
         conn.rollback()
 
-        # ---- 3. re-running gives identical results ----
-        before = f
-        r2 = finalize_day(conn, BIG)
+        # ---- 3. idempotent ----
+        r2 = finalize_day(conn, NEW)
         check("re-run without --force does nothing", r2["status"] == "already", f"{r2}")
-        r3 = finalize_day(conn, BIG, force=True)
+        r3 = finalize_day(conn, NEW, force=True)
         check("re-run with --force gives identical points",
-              r3["status"] == "finalized" and finals(cur, big) == before)
+              r3["status"] == "finalized" and finals(cur, new) == before, f"{r3}")
         conn.rollback()
 
-        # ---- 4. --force after deleting test rows (via the CLI) ----
+        # ---- 4. --force via the CLI after deleting rows: counts follow, points don't move ----
         with conn:
-            cur.execute("DELETE FROM submissions WHERE submission_id = ANY(%s)", (big["rare"],))
+            cur.execute("DELETE FROM submissions WHERE submission_id = ANY(%s)", (new["max"],))
         out = subprocess.run([sys.executable, str(ROOT / "scripts" / "finalize_day.py"),
-                              BIG.isoformat(), "--force"], capture_output=True, text=True)
-        f = finals(cur, {k: v for k, v in big.items() if k != "rare"})
-        check("--force after deleting rows recomputes from what is left",
-              "finalized" in out.stdout and f[big["common"][0]] == rarity_points(30, 38)
-              and f[big["mid"][0]] == rarity_points(8, 38), out.stdout.strip() or out.stderr[-300:])
-        cur.execute("SELECT submissions FROM scored_days WHERE play_date = %s", (BIG,))
-        check("scored_days count updated after --force", cur.fetchone()[0] == len(rows) - 2)
+                              NEW.isoformat(), "--force"], capture_output=True, text=True)
+        left = {k: v for k, v in new.items() if k != "max"}
+        check("CLI --force after deleting a row keeps the other points",
+              "finalized" in out.stdout
+              and finals(cur, left) == {i: before[i] for v in left.values() for i in v},
+              out.stdout.strip() or out.stderr[-300:])
+        cur.execute("SELECT submissions FROM scored_days WHERE play_date = %s", (NEW,))
+        check("scored_days count updated after --force", cur.fetchone()[0] == len(rows) - 1)
         conn.rollback()
 
         # ---- 5. never finalize a day that has not closed ----
@@ -137,7 +132,6 @@ def main():
         r = finalize_day(conn, d, at=ist(d + timedelta(days=1), 0, 11))
         check("a day is not finalized at 00:11 next day (closes 00:10, +2 min margin)",
               r["status"] == "open", f"{r}")
-
         empty = date(1999, 1, 3)
         r = finalize_day(conn, empty)
         cur.execute("SELECT 1 FROM scored_days WHERE play_date = %s", (empty,))
@@ -172,7 +166,8 @@ def main():
         with conn:
             cleanup(cur)
         conn.close()
-    print(f"\n{'ALL CHECKS PASSED' if not failures else f'{failures} CHECK(S) FAILED'}"
+    print(f"\n{passes}/{passes + failures} passed. "
+          f"{'ALL CHECKS PASSED' if not failures else f'{failures} CHECK(S) FAILED'}"
           " (test rows removed)")
     sys.exit(1 if failures else 0)
 

@@ -1,6 +1,6 @@
 <#
 Load the file written by export_reference_data.ps1 into a NEW production database
-whose schema was created with the numbered SQL files (001 ... 015).
+whose schema was created with the numbered SQL files (001 ... 020, see docs\DEPLOY.md).
 
 Usage (repo root, Windows PowerShell):
     powershell -ExecutionPolicy Bypass -File scripts\import_reference_data.ps1 -DatabaseUrl "<external database URL>"
@@ -13,7 +13,10 @@ All in one transaction:
   2. empties the reference tables (and anything built on them, e.g. daily_sets that
      a first start made from the seed questions in 005/006),
   3. loads the file,
-  4. deletes questions that are not approved (their answers go with them).
+  4. deletes questions that are not approved (their answers and answer_features
+     go with them).
+The tier tables (player_tiers, player_tier_override, answer_features) come from the
+file, so the seed rows of 020 are replaced by the local copy.
 If any step fails, nothing changes.
 #>
 param(
@@ -36,7 +39,8 @@ BEGIN
 END $$;
 TRUNCATE public.players, public.aliases, public.matches, public.deliveries,
          public.team_names, public.questions, public.question_answers,
-         public.player_activity CASCADE;
+         public.player_activity, public.player_season_activity,
+         public.player_tiers, public.player_tier_override, public.answer_features CASCADE;
 '@
 $post = @'
 DELETE FROM public.questions WHERE status <> 'approved';
@@ -47,7 +51,12 @@ SELECT (SELECT COUNT(*) FROM public.players)          AS players,
        (SELECT COUNT(*) FROM public.team_names)       AS team_names,
        (SELECT COUNT(*) FROM public.questions)        AS approved_questions,
        (SELECT COUNT(*) FROM public.question_answers) AS question_answers,
-       (SELECT COUNT(*) FROM public.player_activity)  AS player_activity;
+       (SELECT COUNT(*) FROM public.player_activity)  AS player_activity,
+       (SELECT COUNT(*) FROM public.player_season_activity) AS player_season_activity,
+       (SELECT COUNT(*) FROM public.player_tiers)     AS player_tiers,
+       (SELECT COUNT(*) FROM public.player_tier_override) AS player_tier_override,
+       (SELECT COUNT(*) FROM public.answer_features)  AS answer_features,
+       (SELECT COUNT(*) FROM public.questions WHERE axis IS NULL) AS questions_without_axis;
 '@
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "gd_import"
 New-Item -ItemType Directory -Force $tmp | Out-Null

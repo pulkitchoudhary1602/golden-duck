@@ -1,19 +1,17 @@
-"""End-of-day rescoring.
+"""Day closing.
 
-During the day each valid answer gets provisional points from the answer shares
-seen so far (submissions.points, never overwritten). Once the day has closed
-(midnight IST + LATE_GRACE, plus FINALIZE_MARGIN), finalize_day() recomputes every
-valid answer from the day's final shares with the same rarity_points() function and
-stores it in submissions.final_points. A row in scored_days marks the day as final.
+Points are final at submit time (answer tiers, app/scoring.py), so closing a day no
+longer rescores anything. finalize_day() only:
+  - copies points into final_points for any row that lacks it (rows from the old
+    rarity scoring that were never finalized; new rows already have final_points),
+  - records the day in scored_days (players, submissions).
+It still never runs before the day has closed (midnight IST + LATE_GRACE, plus
+FINALIZE_MARGIN). /result no longer depends on it: a day is "final" once closed.
 """
-from collections import Counter
 from datetime import date, datetime, timedelta
-
-from psycopg2.extras import execute_values
 
 from app.auth import ApiError
 from app.clock import can_finalize, day_closes_at, now, today
-from app.scoring import rarity_points
 
 DAY_CLOSED = "Yesterday's game has closed."
 
@@ -40,7 +38,7 @@ def is_final(cur, play_date: date) -> bool:
 
 def finalize_day(conn, play_date: date, force: bool = False,
                  at: datetime | None = None) -> dict:
-    """Compute final points for one day. Never runs before the day has closed.
+    """Close one day (see the module docstring). Never runs before the day has closed.
     Safe to call repeatedly and from several processes (per-day advisory lock).
     Returns a summary dict; status is 'open', 'already', 'empty' (no submissions,
     nothing written) or 'finalized'."""
@@ -54,37 +52,23 @@ def finalize_day(conn, play_date: date, force: bool = False,
             if is_final(cur, play_date) and not force:
                 return {"play_date": play_date.isoformat(), "status": "already"}
 
-            cur.execute(
-                "SELECT submission_id, user_id, question_id, matched_key, is_valid, points "
-                "FROM submissions WHERE play_date = %s", (play_date,))
-            subs = cur.fetchall()
-            if not subs:                  # nobody played: nothing to score, write nothing
+            cur.execute("SELECT COUNT(*), COUNT(DISTINCT user_id) FROM submissions "
+                        "WHERE play_date = %s", (play_date,))
+            n_subs, players = cur.fetchone()
+            if not n_subs:                # nobody played: nothing to record, write nothing
                 return {"play_date": play_date.isoformat(), "status": "empty"}
 
-            # Final shares: valid answers per (question, answer) and per question.
-            per_answer = Counter((q, k) for _, _, q, k, valid, _ in subs if valid)
-            per_question = Counter(q for _, _, q, _, valid, _ in subs if valid)
-
-            updates, changed = [], 0
-            for sid, _, q, k, valid, provisional in subs:
-                final = rarity_points(per_answer[(q, k)], per_question[q]) if valid else 0
-                updates.append((sid, final))
-                changed += final != provisional
-            if updates:
-                execute_values(
-                    cur,
-                    "UPDATE submissions s SET final_points = v.fp "
-                    "FROM (VALUES %s) AS v(id, fp) WHERE s.submission_id = v.id",
-                    updates, template="(%s::bigint, %s::int)")
-
-            players = len({u for _, u, _, _, _, _ in subs})
+            # Points are final at submit; only old rows can lack final_points.
+            cur.execute("UPDATE submissions SET final_points = points "
+                        "WHERE play_date = %s AND final_points IS NULL", (play_date,))
+            changed = cur.rowcount
             cur.execute(
                 "INSERT INTO scored_days (play_date, players, submissions) VALUES (%s, %s, %s) "
                 "ON CONFLICT (play_date) DO UPDATE SET finalized_at = now(), "
                 "players = EXCLUDED.players, submissions = EXCLUDED.submissions",
-                (play_date, players, len(subs)))
+                (play_date, players, n_subs))
     return {"play_date": play_date.isoformat(), "status": "finalized",
-            "players": players, "submissions": len(subs), "changed": changed}
+            "players": players, "submissions": n_subs, "filled_final_points": changed}
 
 
 def finalize_pending(conn, at: datetime | None = None) -> list[dict]:

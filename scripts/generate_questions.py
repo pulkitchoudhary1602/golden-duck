@@ -6,12 +6,18 @@ from psycopg2.extras import Json
 
 from fame import MIN_FAMOUS, difficulty_from, famous_set
 
+import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+from app.tiers import UNFINISHED_SEASONS, compute_answer_features  # noqa: E402
+
 from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
 
 MIN_ANSWERS = 5          # fewer is too guessable
 MAX_ANSWERS = 30         # default cap; broad templates set their own "max"
 JACCARD_MAX = 0.85       # skip a question whose answers are nearly identical to another's
-EXCLUDE_SEASONS = {"2026"}   # unfinished season: remove this once it has ended
+EXCLUDE_SEASONS = UNFINISHED_SEASONS   # set in backend/app/tiers.py (one place)
 
 WK = ("d.wicket_kind NOT IN ('run out', 'retired hurt', 'retired out', "
       "'obstructing the field')")
@@ -62,10 +68,13 @@ BOWLING_TEAM = """
             JOIN team_names t ON t.raw_name =
                  CASE WHEN m.team1 = d.batting_team THEN m.team2 ELSE m.team1 END"""
 
+# Every template declares the axis its answers are ranked on for answer tiers:
+# batting (balls batted), bowling (balls bowled) or overall (both).
 TEMPLATES = [
     # ---------- broad: anyone who follows the IPL can name one ----------
     dict(
         name="played_for",
+        axis="overall",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a player who has played for {team} in the IPL.",
         grid={"team": "TEAMS"},
         max=200,
@@ -73,6 +82,7 @@ TEMPLATES = [
     ),
     dict(
         name="played_for_season",
+        axis="overall",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a player who played for {team} in the {season} IPL season.",
         grid={"team": "TEAMS", "season": "SEASONS"},
         max=40,
@@ -80,6 +90,7 @@ TEMPLATES = [
     ),
     dict(
         name="team_runs",
+        axis="batting",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a batter who has scored {n:,} or more IPL runs for {team}.",
         grid={"team": "TEAMS", "n": [500, 1000, 1500, 2000, 3000, 4000]},
         max=60,
@@ -95,6 +106,7 @@ TEMPLATES = [
     ),
     dict(
         name="team_wickets",
+        axis="bowling",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a bowler who has taken {n} or more IPL wickets for {team}.",
         grid={"team": "TEAMS", "n": [25, 50, 75, 100]},
         max=40,
@@ -113,6 +125,7 @@ TEMPLATES = [
     ),
     dict(
         name="pom_count",
+        axis="overall",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a player who has won Player of the Match {n} or more times in the IPL.",
         grid={"n": [5, 8, 10, 12, 15]},
         max=60,
@@ -126,6 +139,7 @@ TEMPLATES = [
     ),
     dict(
         name="team_hundred",
+        axis="batting",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a batter who has scored an IPL century for {team}.",
         grid={"team": "TEAMS"},
         sql="""
@@ -145,6 +159,7 @@ TEMPLATES = [
     # ---------- narrow: season- or innings-specific (the rollout caps these) ----------
     dict(
         name="five_wkt_vs",
+        axis="bowling",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a bowler who has taken 5 wickets in an innings against {team}.",
         grid={"team": "TEAMS"},
         sql="""
@@ -164,6 +179,7 @@ TEMPLATES = [
     ),
     dict(
         name="season_hundred",
+        axis="batting",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a batter who scored an IPL century in the {season} season.",
         grid={"season": "SEASONS"},
         sql="""
@@ -182,6 +198,7 @@ TEMPLATES = [
     ),
     dict(
         name="season_runs",
+        axis="batting",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a batter who scored {n} or more runs in the {season} IPL season.",
         grid={"season": "SEASONS", "n": [400, 500, 600, 700]},
         sql="""
@@ -196,6 +213,7 @@ TEMPLATES = [
     ),
     dict(
         name="season_sixes",
+        axis="batting",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a batter who hit {n} or more sixes in the {season} IPL season.",
         grid={"season": "SEASONS", "n": [15, 20, 25, 30, 40]},
         sql="""
@@ -210,6 +228,7 @@ TEMPLATES = [
     ),
     dict(
         name="season_wickets",
+        axis="bowling",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a bowler who took {n} or more wickets in the {season} IPL season.",
         grid={"season": "SEASONS", "n": [15, 20, 25]},
         sql="""
@@ -226,6 +245,7 @@ TEMPLATES = [
     # ---------- top-n: superlatives turned into lists (the rollout caps these) ----------
     dict(
         name="topn_team_runs",
+        axis="overall",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a player in the top {n} run-scorers for {team} in the IPL.",
         grid={"team": "TEAMS", "n": [5, 10, 15]},
         max=TOPN_MAX,
@@ -238,6 +258,7 @@ TEMPLATES = [
     ),
     dict(
         name="topn_team_wickets",
+        axis="overall",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a player in the top {n} wicket-takers for {team} in the IPL.",
         grid={"team": "TEAMS", "n": [5, 10, 15]},
         max=TOPN_MAX,
@@ -250,6 +271,7 @@ TEMPLATES = [
     ),
     dict(
         name="topn_season_runs",
+        axis="overall",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a player in the top {n} run-scorers of the {season} IPL season.",
         grid={"season": "SEASONS", "n": [5, 10]},
         max=TOPN_MAX,
@@ -262,6 +284,7 @@ TEMPLATES = [
     ),
     dict(
         name="topn_season_wickets",
+        axis="overall",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a player in the top {n} wicket-takers of the {season} IPL season.",
         grid={"season": "SEASONS", "n": [5, 10]},
         max=TOPN_MAX,
@@ -275,6 +298,7 @@ TEMPLATES = [
     ),
     dict(
         name="topn_sixes_team",
+        axis="overall",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a player in the top {n} six-hitters for {team} in the IPL.",
         grid={"team": "TEAMS", "n": [5, 10]},
         max=TOPN_MAX,
@@ -289,6 +313,7 @@ TEMPLATES = [
         # A duck is any dismissal for 0 in an innings, including a run out
         # without facing a ball. Retired hurt is not a dismissal.
         name="topn_ducks",
+        axis="overall",          # answer tiers rank players on this (backend/app/tiers.py)
         prompt="Name a player in the top {n} for most ducks (out for 0) in the IPL.",
         grid={"n": [5, 10, 15]},
         max=TOPN_MAX,
@@ -312,6 +337,9 @@ TEMPLATES = [
             GROUP BY o.player_out_id"""),
     ),
 ]
+
+
+TEMPLATE_AXIS = {t["name"]: t["axis"] for t in TEMPLATES}
 
 
 def make_slug(name, params):
@@ -393,11 +421,11 @@ def main():
             stored_sql = cur.mogrify(t["sql"], params).decode()   # standalone SQL
             cur.execute(
                 "INSERT INTO questions (slug, prompt, answer_type, sql_query, "
-                "is_active, status, template, params, answer_count, difficulty, fame) "
-                "VALUES (%s, %s, 'player', %s, FALSE, 'draft', %s, %s, %s, %s, %s) "
+                "is_active, status, template, params, answer_count, difficulty, fame, axis) "
+                "VALUES (%s, %s, 'player', %s, FALSE, 'draft', %s, %s, %s, %s, %s, %s) "
                 "RETURNING question_id",
                 (slug, t["prompt"].format(**shown), stored_sql, t["name"],
-                 Json(params), n, difficulty_from(fame), fame),
+                 Json(params), n, difficulty_from(fame), fame, t["axis"]),
             )
             qid = cur.fetchone()[0]
             cur.executemany(
@@ -405,6 +433,8 @@ def main():
                 "VALUES (%s, %s, %s)",
                 [(qid, r[0], r[1]) for r in rows],
             )
+            # Tiers for the new answers (needs player_tiers: run assign_tiers.py first).
+            compute_answer_features(cur, [qid])
             known_slugs.add(slug)
             known_sets.append(answer_set)
             stats["made"] += 1
