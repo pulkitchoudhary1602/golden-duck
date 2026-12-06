@@ -37,6 +37,85 @@
   .big { font-size: 28px; font-weight: 800; margin: 4px 0 0; }
   .curve { width: 100%; height: auto; margin-top: 8px; }
   .q { font-size: 14px; color: #555; }
+
+  /* ---------- Sky High: full-screen scene, HUD and quiz overlay ---------- */
+  body.playing { max-width: none; margin: 0; padding: 0; min-height: 100vh;
+                 min-height: 100dvh; overflow: hidden; background: #060a1c; }
+  body.playing > h1, body.playing > h1 + .muted { display: none; }
+  #sceneWrap { position: fixed; inset: 0; z-index: 0; overflow: hidden;
+               pointer-events: none; background: #060a1c; }
+  #scene { display: block; width: 100%; height: 100%; pointer-events: none; }
+  #hud { position: fixed; z-index: 3; top: max(10px, env(safe-area-inset-top)); left: 12px;
+         width: min(700px, calc(100% - 230px)); box-sizing: border-box;
+         padding: 10px 14px; color: #fff; background: rgba(5,10,25,.86); border: 1px solid rgba(255,255,255,.2);
+         border-radius: 12px; box-shadow: 0 5px 20px rgba(0,0,0,.3); backdrop-filter: blur(5px); }
+  #hudTop { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  #progress { color: #e4e9f5; font-size: 14px; white-space: nowrap; }
+  #altBox { color: #9fe3ff; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #hud .score { color: #ffe079; white-space: nowrap; }
+  #pips { display: flex; justify-content: center; gap: 7px; margin: 7px 0 4px; }
+  #pips span { width: 24px; height: 5px; border-radius: 4px; background: #303951;
+               transition: background-color .3s, box-shadow .3s; }
+  #pips span.lit { background: #ffd45d; box-shadow: 0 0 8px rgba(255,212,93,.7); }
+  #hud .bar { margin: 7px 0 3px; height: 7px; background: #293148; }
+  #hud .muted { color: #d8deed; font-size: 12px; }
+  #controls { position: fixed; z-index: 5; top: max(10px, env(safe-area-inset-top)); right: 12px;
+              display: flex; gap: 6px; }
+  .linkbtn { margin: 0; padding: 2px 8px; font-size: 12px; background: #f1f1f1;
+             color: #555; font-weight: 500; border-radius: 6px; }
+  #controls .linkbtn { min-height: 36px; padding: 7px 10px; color: #fff; background: rgba(5,10,25,.9);
+                       border: 1px solid rgba(255,255,255,.4); pointer-events: auto; white-space: nowrap; }
+  .playing #game { position: fixed; z-index: 2; left: 50%; bottom: max(12px, env(safe-area-inset-bottom));
+                   transform: translateX(-50%); width: min(640px, calc(100% - 24px));
+                   max-height: calc(100dvh - 160px); overflow-y: auto; overscroll-behavior: contain;
+                   box-sizing: border-box; margin: 0; padding: 16px 20px; color: #fff;
+                   background: rgba(5,10,25,.92); border: 1px solid rgba(255,255,255,.25);
+                   border-radius: 16px; box-shadow: 0 8px 32px rgba(0,0,0,.45); backdrop-filter: blur(6px); }
+  .playing #prompt { margin: 0 0 12px; font-size: clamp(19px, 2.5vw, 25px); line-height: 1.3; }
+  #introUI { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  #introUI .hint { display: block; margin-top: 2px; color: #aab3cc; font-size: 12px; }
+  #introUI.hidden, #questionUI.hidden { display: none; }
+  #skipIntro { flex: 0 0 auto; margin: 0; min-height: 44px; }
+  #answer { min-height: 50px; background: #fff; color: #222; }
+  #submit { min-height: 46px; }
+  #feedback { min-height: 22px; }
+  #feedback p { margin: 10px 0 0; }
+  .playing #feedback .ok { color: #7df2a2; }
+  .playing #feedback .bad { color: #ff9b91; }
+  #outcomeUI { text-align: center; }
+  #outcomeLabel { margin: 0; color: #ffe079; font-size: 27px; font-weight: 900; letter-spacing: .02em; }
+  #outcomeLabel.duck { color: #ffb09f; }
+  #outcomeAlt { margin-top: 3px; color: #9fe3ff; font-size: 15px; font-weight: 700; }
+  #outcomeDetail { margin-top: 7px; color: #d8deed; font-size: 14px; overflow-wrap: anywhere; }
+  #next { width: 100%; min-height: 50px; margin-top: 10px; font-size: 18px;
+          box-shadow: 0 3px 0 #a97600; }
+  #copyMsg { min-height: 20px; margin-top: 6px; }
+  @media (max-width: 600px) {
+    #hud { width: calc(100% - 16px); padding: 9px 10px; }
+    #hudTop { padding-right: 0; gap: 6px; }
+    #progress { font-size: 13px; }
+    #controls { top: auto; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); }
+    #controls .linkbtn { min-height: 32px; padding: 5px 8px; background: rgba(5,10,25,.94); }
+    .playing #game { bottom: max(48px, calc(env(safe-area-inset-bottom) + 40px)); width: calc(100% - 16px);
+                     max-height: calc(100dvh - 190px); padding: 14px; border-radius: 14px; }
+    .playing #prompt { font-size: 18px; }
+    #submit { width: 100%; }
+    #introUI { align-items: flex-start; font-size: 14px; }
+    #pips span { width: 20px; }
+  }
+  @media (max-height: 500px) {
+    #hud { padding: 6px 10px; }
+    #pips { margin: 4px 0 2px; }
+    #hud .bar { margin: 4px 0 2px; }
+    .playing #game { max-height: calc(100dvh - 120px); padding: 10px 14px; }
+    .playing #prompt { margin-bottom: 7px; font-size: 17px; }
+    #submit { margin-top: 8px; padding: 9px 16px; }
+    #feedback p { margin-top: 6px; }
+    #controls { top: auto; bottom: 6px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #pips span { transition: none; }
+  }
 </style>
 </head>
 <body>
@@ -50,15 +129,42 @@
   <div id="loginMsg" class="bad"></div>
 </div>
 
-<div id="game" class="card hidden">
-  <div class="muted"><span id="progress"></span> &mdash; <span class="score"><span id="liveScore">0</span> points</span></div>
-  <h2 id="prompt"></h2>
+<div id="sceneWrap" class="hidden" aria-hidden="true">
+  <canvas id="scene"></canvas>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="hudTop">
+    <span id="progress"></span>
+    <span id="altBox" title="Altitude">&#9650; <span id="alt">0</span> m</span>
+    <span class="score"><span id="liveScore">0</span> pts</span>
+  </div>
+  <div id="pips" aria-hidden="true"></div>
   <div class="bar"><div id="barFill"></div></div>
   <div class="muted"><span id="secs">25</span>s left</div>
-  <input type="text" id="answer" autocomplete="off" placeholder="Type a player name and press Enter">
-  <button id="submit">Submit</button>
-  <div id="feedback"></div>
-  <button id="next" class="hidden">Next</button>
+</div>
+<div id="controls" class="hidden">
+  <button id="soundToggle" class="linkbtn" type="button">Sound: on</button>
+  <button id="animToggle" class="linkbtn" type="button">Animation: on</button>
+</div>
+
+<div id="game" class="card hidden">
+  <div id="introUI" class="hidden">
+    <span><span id="introText">Ball on the launch pad&hellip;</span><span class="hint">Tap, Enter or Space to skip</span></span>
+    <button id="skipIntro" type="button">Skip intro</button>
+  </div>
+  <div id="questionUI" class="hidden">
+    <h2 id="prompt"></h2>
+    <input type="text" id="answer" autocomplete="off" placeholder="Type a player name and press Enter">
+    <button id="submit" type="button">Submit</button>
+  </div>
+  <div id="outcomeUI" class="hidden" aria-live="polite">
+    <div id="outcomeLabel"></div>
+    <div id="outcomeAlt"></div>
+    <div id="outcomeDetail"></div>
+  </div>
+  <div id="feedback" aria-live="polite"></div>
+  <button id="next" class="hidden" type="button">Next</button>
 </div>
 
 <div id="done" class="card hidden">
@@ -67,6 +173,8 @@
   <p class="big" id="percentileText"></p>
   <div class="muted" id="percentileNote"></div>
   <div id="curveBox"></div>
+  <button id="copyResult" type="button">Copy result</button>
+  <span id="copyMsg" class="muted" role="status"></span>
 
   <h3>Your answers</h3>
   <table id="resultTable"></table>
@@ -76,7 +184,9 @@
 const $ = id => document.getElementById(id);
 let questions = [], timerSeconds = 25, idx = 0, username = "";
 let startedAt = 0, tick = null, answered = false, busy = false;
-let liveScore = 0;
+let liveScore = 0, introTimeout = null, questionLive = false;
+let lastTickSecond = null, lastResult = null, introShownAt = 0;
+let playDate = "", runsLog = {}, altitude = 0, altRaf = 0;
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -91,9 +201,955 @@ function esc(s) {
   return d.innerHTML;
 }
 
+/* =====================================================================
+   SKY HIGH scene: one canvas, purely visual, never blocks the quiz.
+   The camera climbs one "band" per question (stadium -> floodlights ->
+   clouds -> stars -> cricket-ball moon). Runs decide the flight.
+   Modes: idle -> intro -> live -> launch | duck
+   ===================================================================== */
+const scene = (() => {
+  const TAU = Math.PI * 2, INTRO = 1.4;
+  const DUR = { 0: 2.9, 1: 1.5, 2: 1.8, 4: 2.2, 6: 2.8 };
+  const HOP = { 1: .12, 2: .22, 4: .34 };                 // apex as a share of screen height
+  const reduce = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  let ok = false, enabled = true, shown = false;
+  try { enabled = localStorage.getItem("gd_anim") !== "off"; } catch (e) {}
+
+  let cv = null, g = null, stad = null, sg = null, stadU = 0;
+  let W = 1, H = 1, dpr = 1, U = 1, BAND = 1, PX = 0, PY = 0, PYt = 0, R = 24;
+  let TOP = 7, frameTop = 0, frameBottom = 0;
+  let raf = 0, lastNow = 0, lastDraw = 0, clock = 0;
+  let band = 0, camBase = 0, cam0 = 0, cam1 = 0, camA = 0, camB = 0, view = 0, launchView = 0;
+  let mode = "idle", t0 = 0, runs = 2, gain = 0, onIntro = null, cue = null, cued = {};
+  let shakeAt = -9, lamps = 1, started = false;
+  let glowGold, glowWhite, glowCream, glowWarm, glowCool;
+  const stars = [], clouds = [], flashes = [], P = [];
+  let pi = 0;
+  const TOWERS = [{ x: -330, y: -230, top: -430 }, { x: 330, y: -230, top: -430 },
+                  { x: -640, y: -70, top: -320 }, { x: 640, y: -70, top: -320 }];
+  const ZIG = [[-1, 0], [-.66, -.16], [-.33, .1], [0, -.18], [.33, .08], [.66, -.14], [1, 0]];
+  const SKY = { t0: [10, 16, 44], t1: [4, 3, 16], m0: [22, 33, 76], m1: [18, 11, 44],
+                b0: [44, 62, 112], b1: [32, 20, 66] };
+
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const ease = u => u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  const easeOut = u => 1 - Math.pow(1 - u, 3);
+  const smooth = (a, b, v) => { const u = clamp((v - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
+  const backOut = u => 1 + 2.7 * Math.pow(u - 1, 3) + 1.7 * Math.pow(u - 1, 2);
+  const bounce = u => {
+    const n = 7.5625, d = 2.75;
+    if (u < 1 / d) return n * u * u;
+    if (u < 2 / d) return n * (u -= 1.5 / d) * u + .75;
+    if (u < 2.5 / d) return n * (u -= 2.25 / d) * u + .9375;
+    return n * (u -= 2.625 / d) * u + .984375;
+  };
+  const mix = (a, b, u) => `rgb(${Math.round(lerp(a[0], b[0], u))},${Math.round(lerp(a[1], b[1], u))},${Math.round(lerp(a[2], b[2], u))})`;
+  function rng(seed) { let s = seed; return () => (s = s * 16807 % 2147483647) / 2147483647; }
+
+  function sprite(rgb) {
+    const c = document.createElement("canvas"), n = 128;
+    c.width = c.height = n;
+    const x = c.getContext("2d"), gr = x.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+    gr.addColorStop(0, `rgba(${rgb},1)`); gr.addColorStop(.3, `rgba(${rgb},.4)`); gr.addColorStop(1, `rgba(${rgb},0)`);
+    x.fillStyle = gr; x.fillRect(0, 0, n, n);
+    return c;
+  }
+  function glow(sp, x, y, r, a) {
+    if (a <= .004 || r <= 0) return;
+    g.globalAlpha = Math.min(1, a); g.drawImage(sp, x - r, y - r, r * 2, r * 2); g.globalAlpha = 1;
+  }
+  function spawn(k, x, y, vx, vy, life, size, gr, world) {
+    const p = P[pi]; pi = (pi + 1) % P.length;
+    p.on = true; p.k = k; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.life = p.max = life;
+    p.size = size; p.gr = gr; p.world = world; p.rot = Math.random() * TAU; p.vr = (Math.random() - .5) * 12;
+  }
+  function clearParticles() { for (const p of P) p.on = false; }
+
+  /* ---------- camera ---------- */
+  function snapCam(c) { camBase = view = cam0 = cam1 = c; camA = camB = clock; }
+  function moveCam(to, delay, dur) { cam0 = camBase; cam1 = to; camA = clock + delay; camB = camA + Math.max(.001, dur); }
+  function camAt(c) { return c <= camA ? cam0 : c >= camB ? cam1 : lerp(cam0, cam1, ease((c - camA) / (camB - camA))); }
+  function dip(t) { return mode === "duck" ? -.12 * (smooth(.3, 1, t) - smooth(1.9, 2.9, t)) : 0; }
+
+  /* ---------- layout ---------- */
+  function layout() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(1, innerWidth); H = Math.max(1, innerHeight);
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    U = Math.min(W / 700, H / 620);
+    BAND = H * .6;
+    R = clamp(Math.min(W, H) * .05, 18, 40);
+    PX = W / 2;
+    if (!frameBottom) { frameTop = 0; frameBottom = H; }
+    PYt = targetY();
+    if (!PY || reduce) PY = PYt;
+    if (Math.abs(stadU - U) > .001) buildStadium();
+  }
+  function targetY() {
+    const top = Math.max(0, frameTop), bottom = Math.min(H, frameBottom || H);
+    const lo = top + R * 2.7, hi = bottom - R * 1.4;
+    if (hi < lo) return lo;                                 // no room: keep the duck under the HUD
+    return clamp((top + bottom) / 2 + R * .7, lo, hi);
+  }
+
+  function buildStadium() {
+    stadU = U;
+    const q = Math.max(.5, Math.min(dpr, 1.5, 2600 / (1600 * U))), s = U * q;
+    stad.width = Math.ceil(1600 * s); stad.height = Math.ceil(560 * s);
+    const x = sg;
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, stad.width, stad.height);
+    x.setTransform(s, 0, 0, s, 800 * s, 290 * s);
+    const ell = (cx, cy, rx, ry) => { x.beginPath(); x.ellipse(cx, cy, rx, ry, 0, 0, TAU); };
+    x.fillStyle = "#0c1435"; ell(0, 0, 780, 270); x.fill();
+    x.lineWidth = 3; x.strokeStyle = "#17224d";
+    for (const f of [.94, .87, .8]) { ell(0, 4, 780 * f, 270 * f); x.stroke(); }
+    const r = rng(5), cols = ["#c79b7d", "#7e95c9", "#d9d6e6", "#b96565", "#e3c06a"];
+    for (let i = 0; i < 1700; i++) {
+      const px = (r() * 2 - 1) * 770, py = (r() * 2 - 1) * 265;
+      const outer = px * px / (760 * 760) + py * py / (262 * 262);
+      const field = px * px / (625 * 625) + (py - 25) * (py - 25) / (170 * 170);
+      if (outer > .97 || field < 1) continue;
+      x.globalAlpha = .28 + r() * .45; x.fillStyle = cols[i % cols.length];
+      x.beginPath(); x.arc(px, py, 3.3, 0, TAU); x.fill();
+    }
+    x.globalAlpha = 1;
+    x.lineWidth = 7; x.strokeStyle = "#2e3d78"; ell(0, 0, 780, 270); x.stroke();
+    x.lineWidth = 2; x.strokeStyle = "rgba(170,190,255,.35)"; ell(0, 0, 771, 263); x.stroke();
+    const fg = x.createLinearGradient(0, -135, 0, 185);
+    fg.addColorStop(0, "#1d6343"); fg.addColorStop(1, "#0d3826");
+    x.fillStyle = fg; ell(0, 25, 610, 160); x.fill();
+    x.save(); ell(0, 25, 610, 160); x.clip();
+    x.fillStyle = "rgba(255,255,255,.035)";
+    for (let i = -640; i < 640; i += 80) x.fillRect(i, -140, 40, 340);
+    x.restore();
+    x.setLineDash([10, 12]); x.lineWidth = 2.5; x.strokeStyle = "rgba(235,240,255,.4)";
+    ell(0, 25, 585, 148); x.stroke(); x.setLineDash([]);
+    x.lineWidth = 1.5; x.strokeStyle = "rgba(235,240,255,.12)"; ell(0, 20, 260, 80); x.stroke();
+    x.fillStyle = "#c8ae78";
+    x.beginPath(); x.moveTo(-15, -40); x.lineTo(15, -40); x.lineTo(21, 70); x.lineTo(-21, 70); x.closePath(); x.fill();
+    x.strokeStyle = "#f4ecd6"; x.lineWidth = 2;
+    x.beginPath(); x.moveTo(-20, -30); x.lineTo(20, -30); x.moveTo(-27, 58); x.lineTo(27, 58); x.stroke();
+    x.fillStyle = "#f6e7b8";
+    for (let i = -1; i <= 1; i++) { x.fillRect(i * 4 - 1, -50, 2.5, 11); x.fillRect(i * 5 - 1.5, 52, 3, 16); }
+  }
+
+  /* ---------- drawing ---------- */
+  function drawSky() {
+    const p = clamp(view / TOP, 0, 1), gr = g.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0, mix(SKY.t0, SKY.t1, p));
+    gr.addColorStop(.6, mix(SKY.m0, SKY.m1, p));
+    gr.addColorStop(1, mix(SKY.b0, SKY.b1, p));
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  }
+  function star4(x, y, s) {
+    g.beginPath(); g.moveTo(x, y - s);
+    g.quadraticCurveTo(x, y, x + s, y); g.quadraticCurveTo(x, y, x, y + s);
+    g.quadraticCurveTo(x, y, x - s, y); g.quadraticCurveTo(x, y, x, y - s); g.fill();
+  }
+  function drawStars() {
+    const a = smooth(1.6, 4.2, view) * .25 + smooth(2.6, 4.6, view) * .75;
+    if (a <= .01) return;
+    g.fillStyle = "#e9eeff";
+    for (const s of stars) {
+      const y = (((s.y * 1.3 + view * .035) % 1.3) - .15) * H, x = s.x * W;
+      const tw = reduce ? 1 : .55 + .45 * Math.sin(clock * s.sp + s.ph);
+      g.globalAlpha = a * tw * (s.big ? 1 : .7);
+      g.fillRect(x - s.s / 2, y - s.s / 2, s.s, s.s);
+      if (s.big) { g.fillRect(x - s.s * 3, y - .4, s.s * 6, .8); g.fillRect(x - .4, y - s.s * 3, .8, s.s * 6); }
+    }
+    g.globalAlpha = 1;
+  }
+  function drawMoon() {
+    const r = Math.min(W, H) * .12;
+    const y0 = Math.max(H * .2, frameTop + r + 12);
+    const my = y0 - (TOP - view) * BAND * .45;
+    if (my < -r * 3) return;
+    const mx = W / 2 + (W > 700 ? Math.min(W * .22, 300) : W * .2);
+    glow(glowCream, mx, my, r * 3.4, .32);
+    g.save(); g.beginPath(); g.arc(mx, my, r, 0, TAU); g.clip();
+    const gr = g.createRadialGradient(mx - r * .35, my - r * .35, r * .1, mx, my, r * 1.05);
+    gr.addColorStop(0, "#fffaf0"); gr.addColorStop(.7, "#f3e1b8"); gr.addColorStop(1, "#d6bb86");
+    g.fillStyle = gr; g.fillRect(mx - r, my - r, r * 2, r * 2);
+    g.fillStyle = "rgba(180,150,100,.22)";
+    for (const c of [[-.4, .2, .16], [-.1, -.45, .1], [-.55, -.2, .08], [-.2, .55, .12]]) {
+      g.beginPath(); g.arc(mx + c[0] * r, my + c[1] * r, c[2] * r, 0, TAU); g.fill();
+    }
+    g.strokeStyle = "#b8453a"; g.lineWidth = r * .16;
+    g.beginPath(); g.ellipse(mx + r * .85, my, r * .75, r * 1.3, -.25, 0, TAU); g.stroke();
+    g.setLineDash([r * .035, r * .09]); g.lineWidth = r * .13; g.strokeStyle = "#fbeedd";
+    g.beginPath(); g.ellipse(mx + r * .85, my, r * .75, r * 1.3, -.25, 0, TAU); g.stroke();
+    g.setLineDash([]);
+    const sh = g.createRadialGradient(mx - r * .5, my - r * .5, r * .6, mx - r * .3, my - r * .3, r * 1.7);
+    sh.addColorStop(0, "rgba(30,20,60,0)"); sh.addColorStop(1, "rgba(30,20,60,.45)");
+    g.fillStyle = sh; g.fillRect(mx - r, my - r, r * 2, r * 2);
+    g.restore();
+  }
+  function cloudShape(x, y, w) {
+    g.beginPath();
+    g.moveTo(x + w * .5, y + w * .1); g.ellipse(x, y + w * .1, w * .5, w * .1, 0, 0, TAU);
+    for (const c of [[-.26, .02, .2], [.02, -.08, .28], [.3, .04, .17]]) {
+      g.moveTo(x + c[0] * w + c[2] * w, y + c[1] * w); g.arc(x + c[0] * w, y + c[1] * w, c[2] * w, 0, TAU);
+    }
+    g.fill();
+  }
+  function drawClouds(layer) {
+    const cw = clamp(W * .32, 150, 360);
+    for (const c of clouds) {
+      if ((c.d < .82) !== (layer === 0)) continue;
+      const y = PY - (c.wy - view) * BAND * c.d, w = cw * c.s;
+      if (y < -w * .6 || y > H + w * .5) continue;
+      const span = W + w * 2, drift = reduce ? 0 : clock * c.v;
+      const x = (((c.x + drift) % 1 + 1) % 1) * span - w;
+      const high = c.wy > 2.7;
+      g.globalAlpha = .5 + .45 * c.d;
+      g.fillStyle = high ? "#1d1840" : "#1b2550"; cloudShape(x, y + w * .05, w);
+      g.fillStyle = high ? "#352d68" : "#2f3f78"; cloudShape(x, y, w);
+      g.fillStyle = high ? "#5a4d99" : "#4d64ad";
+      g.globalAlpha *= .6;
+      g.beginPath();
+      for (const k of [[-.3, -.03, .13], [-.02, -.14, .2]]) {
+        g.moveTo(x + k[0] * w + k[2] * w, y + k[1] * w); g.arc(x + k[0] * w, y + k[1] * w, k[2] * w, 0, TAU);
+      }
+      g.fill();
+      g.globalAlpha = 1;
+    }
+  }
+  function drawStadium(t) {
+    const c = Math.max(0, view), k = 1 / (1 + c), s = U * k;
+    const gx = W / 2, gy = H * (.8 + .32 * c) + Math.min(0, view) * BAND * .5;
+    if (gy - 470 * s > H + 20) return;
+    glow(glowWarm, gx, gy - 90 * s, 1000 * s, .32 * (1 - smooth(0, 2, c)));
+    g.drawImage(stad, gx - 800 * s, gy - 290 * s, 1600 * s, 560 * s);
+    const flare = mode === "launch" ? (runs === 6 ? 1 + 2.2 * Math.max(0, 1 - t / 1.3)
+                                    : runs === 4 ? 1 + .9 * Math.max(0, 1 - t / 1.2) : 1) : 1;
+    g.globalCompositeOperation = "lighter";
+    TOWERS.forEach((T, i) => {
+      const on = clamp(lamps * 4 - i, 0, 1);
+      if (on <= 0) return;
+      const lx = gx + T.x * s, ly = gy + T.top * s, fx = gx + T.x * .15 * s, fy = gy + 25 * s;
+      g.fillStyle = `rgba(205,225,255,${(.045 * on * flare).toFixed(3)})`;
+      g.beginPath(); g.moveTo(lx - 14 * s, ly); g.lineTo(lx + 14 * s, ly);
+      g.lineTo(fx + 230 * s, fy); g.lineTo(fx - 230 * s, fy); g.closePath(); g.fill();
+    });
+    g.globalCompositeOperation = "source-over";
+    TOWERS.forEach((T, i) => {
+      const on = clamp(lamps * 4 - i, 0, 1);
+      const lx = gx + T.x * s, ly = gy + T.top * s;
+      g.strokeStyle = "#2c3760"; g.lineWidth = Math.max(1.5, 7 * s);
+      g.beginPath(); g.moveTo(lx, ly + 13 * s); g.lineTo(gx + T.x * s, gy + T.y * s); g.stroke();
+      g.fillStyle = on > .5 ? "#f4f8ff" : "#4b5878";
+      g.fillRect(lx - 30 * s, ly - 13 * s, 60 * s, 26 * s);
+      g.fillStyle = "rgba(40,50,90,.6)";
+      for (let j = -1; j <= 1; j++) g.fillRect(lx + j * 15 * s - s, ly - 13 * s, 2 * s, 26 * s);
+      glow(glowCool, lx, ly, 170 * s * Math.min(flare, 1.8), .75 * on);
+    });
+    const cheer = mode === "launch" && runs >= 4 && t < 2.2 ? 1 : .12;
+    flashes.forEach((f, i) => {
+      const a = Math.pow(Math.max(0, Math.sin((reduce ? 0 : clock) * (5 + i % 3) + i * 2.1)), 12) * cheer;
+      glow(glowWhite, gx + f.x * s, gy + f.y * s, 14 * s + 2, a);
+    });
+  }
+
+  function drawBall(r, spin, sq, flame) {
+    if (flame > 0) {
+      g.save(); g.translate(0, r * 1.7); g.scale(.55, 1.6);
+      glow(glowWarm, 0, 0, r * 1.6, flame); g.restore();
+    }
+    glow(glowGold, 0, 0, r * 3.2, .45);
+    g.save(); g.scale(2 - sq, sq);
+    const gr = g.createRadialGradient(-r * .35, -r * .4, r * .1, 0, 0, r);
+    gr.addColorStop(0, "#fff1a8"); gr.addColorStop(.45, "#ffc928"); gr.addColorStop(1, "#d98f00");
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill();
+    g.save(); g.clip(); g.rotate(spin);
+    g.strokeStyle = "rgba(140,80,0,.5)"; g.lineWidth = r * .12;
+    g.beginPath(); g.ellipse(0, 0, r * .3, r * 1.1, 0, 0, TAU); g.stroke();
+    g.setLineDash([r * .05, r * .11]); g.lineWidth = r * .22; g.strokeStyle = "#fff3c4";
+    g.beginPath(); g.ellipse(0, 0, r * .3, r * 1.1, 0, 0, TAU); g.stroke(); g.setLineDash([]);
+    g.restore();
+    g.strokeStyle = "rgba(255,255,255,.4)"; g.lineWidth = r * .07;
+    g.beginPath(); g.arc(0, 0, r * .86, -2.5, -1.3); g.stroke();
+    g.restore();
+  }
+  function drawDuck(x, y, r, q) {
+    g.save(); g.translate(x, y);
+    g.fillStyle = "#f0ad14";
+    g.beginPath(); g.moveTo(-.62 * r, -.55 * r); g.lineTo(-1.08 * r, -.92 * r); g.lineTo(-.95 * r, -.42 * r); g.closePath(); g.fill();
+    g.fillStyle = "#ffd447"; g.beginPath(); g.ellipse(0, -.45 * r, .8 * r, .5 * r, 0, 0, TAU); g.fill();
+    g.fillStyle = "#ffe68a"; g.beginPath(); g.ellipse(.18 * r, -.33 * r, .48 * r, .26 * r, 0, 0, TAU); g.fill();
+    g.save(); g.translate(-.12 * r, -.52 * r); g.rotate(q.flap);
+    g.fillStyle = "#efa90f"; g.beginPath(); g.ellipse(-.22 * r, 0, .44 * r, .22 * r, -.2, 0, TAU); g.fill();
+    g.restore();
+    g.save(); g.translate(.42 * r, -.92 * r); g.rotate(q.head);
+    g.fillStyle = "#ffd447"; g.beginPath(); g.arc(0, -.28 * r, .44 * r, 0, TAU); g.fill();
+    g.strokeStyle = "#ffd447"; g.lineWidth = .1 * r; g.lineCap = "round";
+    g.beginPath(); g.moveTo(-.08 * r, -.68 * r); g.quadraticCurveTo(-.05 * r, -.95 * r, -.28 * r, -.92 * r);
+    g.moveTo(.06 * r, -.7 * r); g.quadraticCurveTo(.16 * r, -.95 * r, .02 * r, -1.02 * r); g.stroke();
+    g.fillStyle = "#ff8a3d";
+    g.beginPath(); g.moveTo(.3 * r, -.36 * r); g.quadraticCurveTo(.86 * r, -.3 * r, .8 * r, -.2 * r);
+    g.quadraticCurveTo(.6 * r, -.08 * r, .3 * r, -.14 * r); g.closePath(); g.fill();
+    g.fillStyle = "rgba(255,128,110,.45)"; g.beginPath(); g.arc(.12 * r, -.12 * r, .09 * r, 0, TAU); g.fill();
+    const ex = .14 * r, ey = -.36 * r;
+    g.fillStyle = g.strokeStyle = "#141b36"; g.lineWidth = .07 * r;
+    if (q.mood === "happy" || q.mood === "joy") {
+      g.beginPath(); g.arc(ex, ey + .04 * r, .08 * r, Math.PI * 1.1, Math.PI * 1.9); g.stroke();
+    } else if (q.mood === "dizzy") {
+      g.beginPath(); g.moveTo(ex - .07 * r, ey - .07 * r); g.lineTo(ex + .07 * r, ey + .07 * r);
+      g.moveTo(ex + .07 * r, ey - .07 * r); g.lineTo(ex - .07 * r, ey + .07 * r); g.stroke();
+    } else if (q.mood === "sad") {
+      g.beginPath(); g.ellipse(ex, ey + .02 * r, .07 * r, .045 * r, 0, 0, TAU); g.fill();
+      g.beginPath(); g.moveTo(ex - .11 * r, ey - .1 * r); g.lineTo(ex + .09 * r, ey - .16 * r); g.stroke();
+    } else {
+      g.beginPath(); g.ellipse(ex, ey, .075 * r, .075 * r * q.blink, 0, 0, TAU); g.fill();
+      g.fillStyle = "#fff"; g.beginPath(); g.arc(ex + .025 * r, ey - .025 * r, .022 * r, 0, TAU); g.fill();
+    }
+    g.strokeStyle = "#2a3266"; g.lineWidth = .11 * r;
+    g.beginPath(); g.arc(0, -.28 * r, .43 * r, -2.75, -.55); g.stroke();
+    g.fillStyle = "#8be6ff"; g.beginPath(); g.arc(.2 * r, -.62 * r, .15 * r, 0, TAU); g.fill();
+    g.lineWidth = .07 * r; g.stroke();
+    g.fillStyle = "#fff"; g.beginPath(); g.arc(.15 * r, -.66 * r, .045 * r, 0, TAU); g.fill();
+    g.restore(); g.restore();
+  }
+  function eggBody(r) {
+    g.beginPath(); g.ellipse(0, 0, .82 * r, 1.22 * r, 0, Math.PI, 0);
+    g.ellipse(0, 0, .82 * r, .9 * r, 0, 0, Math.PI); g.closePath();
+    const gr = g.createLinearGradient(-r, -r, r, r);
+    gr.addColorStop(0, "#fff0a0"); gr.addColorStop(.45, "#ffc928"); gr.addColorStop(1, "#d98c00");
+    g.fillStyle = gr; g.fill();
+    g.fillStyle = "rgba(255,255,255,.45)";
+    g.beginPath(); g.ellipse(-.3 * r, -.55 * r, .16 * r, .3 * r, -.35, 0, TAU); g.fill();
+  }
+  function zigPath(r, top) {
+    g.beginPath();
+    ZIG.forEach((z, i) => { const x = z[0] * .9 * r, y = z[1] * r - .1 * r; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    if (top) { g.lineTo(1.3 * r, -2 * r); g.lineTo(-1.3 * r, -2 * r); }
+    else { g.lineTo(1.3 * r, 1.5 * r); g.lineTo(-1.3 * r, 1.5 * r); }
+    g.closePath();
+  }
+  function eggPart(r, top) { g.save(); zigPath(r, top); g.clip(); eggBody(r); g.restore(); }
+
+  const pose = { x: 0, y: 0, s: 1, sq: 1, spin: 0, tilt: 0, flap: 0, head: 0, blink: 1,
+                 mood: "", form: "ball", split: 0, pop: 0, eggRot: 0, crack: 0, flame: 0 };
+  function computePose(t) {
+    const q = pose, bob = reduce ? 0 : Math.sin(clock * 2.4) * R * .12;
+    q.x = PX; q.y = PY + bob; q.s = 1; q.sq = 1; q.spin = clock * .6; q.flame = 0;
+    q.tilt = reduce ? 0 : Math.sin(clock * 1.3) * .05; q.flap = reduce ? 0 : Math.sin(clock * 3) * .08;
+    q.head = 0; q.mood = "ready"; q.form = "ball"; q.split = 0; q.pop = 0; q.eggRot = 0; q.crack = 0;
+    q.blink = !reduce && clock % 3.4 < .12 ? .15 : 1;
+    if (mode === "intro") {
+      q.s = Math.max(.001, backOut(clamp(t / .7, 0, 1)));
+    } else if (mode === "live") {
+      const s = clock - shakeAt;
+      if (s < .7 && !reduce) {
+        const f = 1 - s / .7;
+        q.head = Math.sin(s * 38) * .45 * f;
+        q.y += Math.sin(Math.min(s * 12, Math.PI)) * R * .18;
+        q.mood = "sad";
+      }
+    } else if (mode === "launch") {
+      const D = DUR[runs], u = clamp((t - .06) / (D - .06), 0, 1);
+      if (t < .09) q.sq = 1 - .25 * Math.sin(t / .09 * Math.PI);
+      const apex = runs === 6 ? PY + R * 5 : H * HOP[runs], b = Math.sin(Math.PI * Math.pow(u, .7));
+      q.y = PY - apex * b + bob * (1 - b);
+      q.spin = clock * .6 + easeOut(u) * runs * 2.2;
+      q.flap = u < 1 ? Math.sin(clock * (10 + runs * 3)) * (.35 + runs * .06) - .3 : q.flap;
+      q.tilt = Math.sin(Math.PI * u) * .18;
+      q.mood = u < 1 || t < D + 1.2 ? (runs >= 4 ? "joy" : "happy") : "ready";
+      if (runs === 6) q.flame = .9 * (1 - smooth(.15, .5, u));
+      else if (runs === 4) q.flame = .5 * (1 - smooth(.1, .4, u));
+    } else if (mode === "duck") {
+      q.mood = "dizzy";
+      if (t < 1) {
+        if (t < .45) q.y = PY - H * .05 * Math.sin(Math.PI * t / .45);
+        else { const f = (t - .45) / .55; q.y = PY + (H - PY + R * 4) * f * f; }
+        q.tilt = t * 1.4; q.spin = clock * .6 - t * 3;
+      } else if (t < 1.6) {
+        q.form = "egg"; q.tilt = 0;
+        q.y = lerp(-R * 3, PY, bounce(clamp((t - 1) / .35, 0, 1)));
+        if (t > 1.35) q.eggRot = Math.sin((t - 1.35) * 40) * .12 * (1 - (t - 1.35) / .25);
+        q.crack = smooth(1.42, 1.58, t);
+      } else {
+        q.form = "shell"; q.y = PY + bob * .3; q.tilt = 0;
+        q.split = clamp((t - 1.6) / .6, 0, 1);
+        q.pop = backOut(clamp((t - 1.65) / .35, 0, 1));
+      }
+    }
+  }
+  function drawRider(t) {
+    const q = pose;
+    if (q.y > H + R * 5 || q.y < -R * 8) return;
+    if (q.form === "ball" && (mode === "idle" || mode === "intro" || mode === "live")) {
+      const pa = mode === "intro" ? .25 + .5 * Math.abs(Math.sin(t * 6)) : .3;
+      g.save(); g.translate(PX, PY + R * 1.25); g.scale(1, .22);
+      glow(glowGold, 0, 0, R * 2.4, pa); g.restore();
+    }
+    g.save(); g.translate(q.x, q.y);
+    if (q.form === "ball") {
+      g.scale(q.s, q.s); g.rotate(q.tilt);
+      drawBall(R, q.spin, q.sq, q.flame);
+      drawDuck(0, -R * .62, R * .9, q);
+    } else if (q.form === "egg") {
+      g.rotate(q.eggRot);
+      glow(glowGold, 0, 0, R * 3, .4);
+      eggBody(R);
+      if (q.crack > 0) {
+        g.strokeStyle = "#7a4a00"; g.lineWidth = R * .07; g.globalAlpha = q.crack;
+        g.beginPath();
+        ZIG.forEach((z, i) => { const x = z[0] * .8 * R, y = z[1] * R - .1 * R; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+        g.stroke(); g.globalAlpha = 1;
+      }
+    } else {
+      const sp = q.split;
+      glow(glowGold, 0, 0, R * 3, .35);
+      if (sp < 1) {
+        g.save(); g.translate(-R * 1.6 * sp, -R * 2.2 * sp + R * 3 * sp * sp); g.rotate(-2.2 * sp);
+        g.globalAlpha = 1 - sp; eggPart(R, true); g.restore();
+      }
+      const dy = -R * .05 + (1 - q.pop) * R * .95;
+      drawDuck(0, dy, R * .9, q);
+      eggPart(R, false);
+      if (q.pop > .5) {
+        const hx = .42 * R * .9, hy = dy - 1.75 * R * .9;
+        g.fillStyle = "#fff2a8";
+        for (let i = 0; i < 3; i++) {
+          const a = (reduce ? 0 : clock * 3) + i * TAU / 3;
+          star4(hx + Math.cos(a) * R * .55, hy + Math.sin(a) * R * .16, R * .13);
+        }
+      }
+    }
+    g.restore();
+  }
+  function drawRings(t) {
+    if (mode !== "launch" || t > .6) return;
+    const f = t / .6, y = PY + R * .9 + (view - launchView) * BAND;
+    g.globalAlpha = .7 * (1 - f); g.strokeStyle = "#ffd45d"; g.lineWidth = Math.max(1, R * .14 * (1 - f));
+    g.beginPath(); g.ellipse(PX, y, R * (1.3 + f * (2 + runs)), R * (1.3 + f * (2 + runs)) * .3, 0, 0, TAU); g.stroke();
+    g.globalAlpha = 1;
+  }
+  function drawParticles() {
+    for (const p of P) {
+      if (!p.on) continue;
+      const a = clamp(p.life / p.max, 0, 1);
+      if (p.k === 0) { g.globalCompositeOperation = "lighter"; glow(glowGold, p.x, p.y, p.size * 3, a * .9); g.globalCompositeOperation = "source-over"; }
+      else if (p.k === 1) {
+        g.globalCompositeOperation = "lighter"; g.globalAlpha = a; g.strokeStyle = "#fff1b0"; g.lineWidth = p.size;
+        g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x - p.vx * .05, p.y - p.vy * .05); g.stroke();
+        g.globalCompositeOperation = "source-over";
+      } else if (p.k === 2) {
+        g.save(); g.translate(p.x, p.y); g.rotate(p.rot); g.globalAlpha = a; g.fillStyle = "#ffc928";
+        g.beginPath(); g.moveTo(-p.size, p.size * .6); g.lineTo(0, -p.size); g.lineTo(p.size, p.size * .5); g.closePath(); g.fill();
+        g.restore();
+      } else if (p.k === 3) {
+        g.globalAlpha = a * .35; g.fillStyle = "#c9d3f0";
+        g.beginPath(); g.arc(p.x, p.y, p.size * (1.6 - a), 0, TAU); g.fill();
+      } else {
+        g.globalAlpha = a * .22; g.strokeStyle = "#dfe8ff"; g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x, p.y - p.size); g.stroke();
+      }
+      g.globalAlpha = 1;
+    }
+  }
+  function drawFloat(t) {
+    if (mode !== "launch" || !gain) return;
+    const D = DUR[runs], a = smooth(.3, .55, t) * (1 - smooth(D + .3, D + 1.4, t));
+    if (a <= .01) return;
+    const y = PY - R * 3 - smooth(.3, 1.5, t) * R * .8, x = Math.min(W - R * 2.2, PX + R * 2.9);
+    g.font = `900 ${Math.round(R * .95)}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+    g.globalAlpha = a; g.lineWidth = R * .18; g.strokeStyle = "rgba(6,10,28,.9)";
+    g.strokeText(`+${gain} m`, x, y); g.fillStyle = "#ffe079"; g.fillText(`+${gain} m`, x, y);
+    g.globalAlpha = 1;
+  }
+  function draw() {
+    const t = clock - t0;
+    computePose(t);
+    drawSky(); drawStars(); drawMoon(); drawClouds(0); drawStadium(t); drawClouds(1);
+    drawParticles(); drawRings(t); drawRider(t); drawFloat(t);
+    if (mode === "launch" && runs === 6 && !reduce) {
+      const a = .2 * Math.max(0, 1 - Math.abs(t - .1) / .12);
+      if (a > 0) { g.globalAlpha = a; g.fillStyle = "#fff4c4"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+    }
+  }
+
+  /* ---------- simulation ---------- */
+  function events(t) {
+    if (mode === "intro" && t >= INTRO) {
+      mode = "live"; t0 = clock; lamps = 1; started = true;
+      const cb = onIntro; onIntro = null;
+      if (cb) setTimeout(cb, 0);
+    }
+    if (mode === "launch" && !cued.go) {
+      cued.go = 1;
+      for (let i = 0; i < runs * 3; i++) {
+        const a = Math.random() * TAU, v = 60 + Math.random() * 90 * runs;
+        spawn(0, PX, PY + R * .8, Math.cos(a) * v, Math.sin(a) * v * .4, .7, R * .2, 120, true);
+      }
+      if (runs === 6) for (let i = 0; i < 40; i++) {
+        const a = Math.random() * TAU, v = 250 + Math.random() * 320;
+        spawn(1, PX, PY, Math.cos(a) * v, Math.sin(a) * v, .6 + Math.random() * .4, 2, 260, true);
+      }
+    }
+    if (mode === "duck") {
+      if (!cued.land && t >= 1.35) {
+        cued.land = 1;
+        for (let i = 0; i < 8; i++) spawn(3, PX + (Math.random() - .5) * R * 2, PY + R * .8, (Math.random() - .5) * 90, -20 - Math.random() * 30, .6, R * .4, 0, true);
+      }
+      if (!cued.egg && t >= 1.6) {
+        cued.egg = 1;
+        for (let i = 0; i < 14; i++) spawn(2, PX, PY - R * .1, (Math.random() - .5) * 520, -120 - Math.random() * 260, .9, R * .16, 900, true);
+        for (let i = 0; i < 10; i++) spawn(0, PX, PY - R * .1, (Math.random() - .5) * 200, -Math.random() * 160, .7, R * .18, 0, true);
+        if (cue) { try { cue("egg"); } catch (e) {} }
+      }
+    }
+  }
+  function step(dt) {
+    clock += dt;
+    const before = view, t = clock - t0;
+    camBase = camAt(clock);
+    view = camBase + dip(t);
+    if (mode === "intro" && !started) lamps = smooth(.1, 1.1, t);
+    PY += (PYt - PY) * Math.min(1, dt * 6);
+    events(clock - t0);
+    const dy = (view - before) * BAND;
+    for (const p of P) {
+      if (!p.on) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.on = false; continue; }
+      p.vy += p.gr * dt; p.x += p.vx * dt; p.y += p.vy * dt + (p.world ? dy : 0); p.rot += p.vr * dt;
+    }
+    if (dt > 0) {
+      const sp = (view - before) / dt;
+      const density = mode === "launch" ? { 1: .12, 2: .25, 4: .6, 6: 1 }[runs] : .2;
+      for (let n = sp * 1.1 * density; n > 0; n--) {
+        if (n >= 1 || Math.random() < n) spawn(4, Math.random() * W, -10, 0, H * (1.2 + sp), .7, 30 + sp * 60, 0, false);
+      }
+      if (mode === "launch" && t < DUR[runs] * .92 && t > .06) {
+        const n = runs >= 4 ? 3 : 1;
+        for (let i = 0; i < n; i++) spawn(0, pose.x + (Math.random() - .5) * R * .7, pose.y + R * .7,
+          (Math.random() - .5) * 30, 20 + Math.random() * 40, .6 + Math.random() * .3, R * (.12 + .05 * runs / 6), 0, true);
+        if (runs === 6) spawn(1, pose.x, pose.y + R, (Math.random() - .5) * 200, 100 + Math.random() * 200, .5, 2, 300, true);
+      }
+    }
+  }
+  function frame(now) {
+    raf = 0;
+    if (!ok || !enabled || !shown || document.hidden || reduce) return;
+    const dt = lastNow ? Math.min(.05, (now - lastNow) / 1000) : 0;
+    lastNow = now;
+    try {
+      step(dt);
+      const t = clock - t0;
+      const busyAnim = mode === "intro" || clock - shakeAt < .8 || clock < camB ||
+                       ((mode === "launch" || mode === "duck") && t < DUR[runs] + 1.5);
+      if (busyAnim || now - lastDraw > 30) { draw(); lastDraw = now; }   // ~30 fps while idle
+    } catch (e) { fail(); return; }
+    raf = requestAnimationFrame(frame);
+  }
+  function settle() {
+    if (mode === "launch" || mode === "duck") {
+      t0 = Math.min(t0, clock - DUR[runs] - 2);
+      cued = { go: 1, land: 1, egg: 1 };
+    }
+    if (mode === "intro") { mode = "live"; t0 = clock; }
+    lamps = 1; started = true; PY = PYt;
+    snapCam(cam1); clearParticles();
+  }
+  function kick() {
+    if (!ok || !enabled || !shown) return;
+    if (reduce) { settle(); draw(); return; }
+    if (!raf && !document.hidden) { lastNow = 0; raf = requestAnimationFrame(frame); }
+  }
+  function stop() { if (raf) { cancelAnimationFrame(raf); raf = 0; } }
+  function fail() {
+    const cb = onIntro;
+    ok = false; onIntro = null; stop();
+    try { $("sceneWrap").classList.add("hidden"); $("animToggle").classList.add("hidden"); } catch (e) {}
+    if (cb) cb();
+  }
+  const norm = r => [0, 1, 2, 4, 6].includes(r) ? r : 2;
+  const safe = fn => (...a) => { if (!ok) return; try { fn(...a); } catch (e) { fail(); } };
+
+  try {
+    cv = $("scene"); g = cv.getContext("2d");
+    stad = document.createElement("canvas"); sg = stad.getContext("2d");
+    if (!g || !sg) throw new Error("no canvas");
+    glowGold = sprite("255,200,60"); glowWhite = sprite("235,242,255"); glowCream = sprite("255,240,200");
+    glowWarm = sprite("255,180,90"); glowCool = sprite("200,220,255");
+    const r = rng(7);
+    for (let i = 0; i < 170; i++) stars.push({ x: r(), y: r(), s: .6 + r() * 1.4, ph: r() * TAU, sp: .8 + r() * 2.2, big: r() < .08 });
+    for (let i = 0; i < 11; i++) clouds.push({ wy: 1.3 + i * .27 + r() * .2, x: r(), d: .62 + r() * .38, s: .7 + r() * .7, v: (r() - .5) * .014 });
+    while (flashes.length < 26) {
+      const x = (r() * 2 - 1) * 740, y = (r() * 2 - 1) * 255;
+      if (x * x / (760 * 760) + y * y / (262 * 262) < .95 && x * x / (625 * 625) + (y - 25) * (y - 25) / (170 * 170) > 1) flashes.push({ x, y });
+    }
+    for (let i = 0; i < 220; i++) P.push({ on: false });
+    layout(); snapCam(0);
+    ok = true;
+  } catch (e) { fail(); }
+
+  window.addEventListener("resize", () => {
+    if (!ok) return;
+    try { layout(); if (shown) { if (reduce) draw(); else kick(); } } catch (e) { fail(); }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!ok) return;
+    if (document.hidden) stop(); else kick();             // the scene clock only advances while visible
+  });
+
+  return {
+    canRun: () => ok && enabled && !reduce,
+    isOk: () => ok, isEnabled: () => enabled,
+    introMs: () => INTRO * 1000,
+    setTotal: safe(n => { TOP = Math.max(1, n); }),
+    setFrame: safe((top, bottom) => {
+      frameTop = top; frameBottom = bottom; PYt = targetY();
+      if (reduce || !shown) PY = PYt;
+      if (reduce && shown) draw();
+    }),
+    reset: safe(i => {
+      band = i; mode = "idle"; t0 = clock; onIntro = null; cue = null; clearParticles();
+      if (!(ok && enabled && !reduce)) snapCam(i);
+      kick();
+    }),
+    runup: safe(done => {
+      onIntro = done; mode = "intro"; t0 = clock;
+      if (!started && band === 0) { snapCam(-.45); lamps = 0; moveCam(0, .1, INTRO * .85); }
+      else { lamps = 1; moveCam(band, 0, INTRO * .7); }
+      kick();
+    }),
+    hold: safe(() => {
+      if (mode === "intro" || mode === "idle") { snapCam(band); lamps = 1; started = true; }
+      mode = "live"; t0 = clock; onIntro = null;
+      kick();
+    }),
+    deliver: safe((r, gn, cueFn) => {
+      runs = norm(r); gain = gn || 0; cue = cueFn || null; cued = {};
+      if (mode === "intro" || mode === "idle") snapCam(band);
+      mode = runs ? "launch" : "duck"; t0 = clock; launchView = view; started = true; lamps = 1;
+      const to = Math.min(TOP, band + 1);
+      if (runs) moveCam(to, DUR[runs] * .1, DUR[runs] * .85); else moveCam(to, 1.9, 1);
+      band = to;
+      kick();
+    }),
+    restore: safe(() => { settle(); kick(); }),
+    groan: safe(() => {
+      if (mode !== "live" || reduce) return;
+      shakeAt = clock;
+      for (let i = 0; i < 6; i++) spawn(3, PX + (Math.random() - .5) * R * 2, PY + R * .9, (Math.random() - .5) * 80, -15 - Math.random() * 20, .6, R * .35, 0, true);
+      kick();
+    }),
+    activate() {
+      const playing = document.body.classList.contains("playing");
+      shown = playing && ok && enabled;
+      $("sceneWrap").classList.toggle("hidden", !shown);
+      $("controls").classList.toggle("hidden", !playing);
+      $("animToggle").classList.toggle("hidden", !playing || !ok);
+      if (shown) { try { layout(); } catch (e) { fail(); return; } kick(); }
+    },
+    deactivate() {
+      shown = false; stop(); onIntro = null;
+      $("sceneWrap").classList.add("hidden"); $("controls").classList.add("hidden");
+    },
+    setEnabled(v) {
+      enabled = v;
+      try { localStorage.setItem("gd_anim", v ? "on" : "off"); } catch (e) {}
+      if (!ok) return;
+      if (!v) stop();
+      this.activate();
+    }
+  };
+})();
+
+/* Quiet synthesized audio. Every public operation is optional and fail-silent. */
+const sound = (() => {
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  const reduced = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const LEVEL = .14;
+  let ctx = null, master = null, noiseBuffer = null, ambient = null;
+  let active = false, muted = reduced, alt = 0;
+  const voices = new Set();
+  try {
+    const saved = localStorage.getItem("gd_muted");
+    if (saved === "1" || saved === "0") muted = saved === "1";   // an explicit choice beats the default
+  } catch (e) {}
+  const ready = () => active && !muted && ctx && master && ctx.state !== "closed";
+
+  function windParams(a) { return { f: 260 + a * 1500, q: .5 + a * 1.6, v: .024 * (1 - .7 * a) }; }
+  function startAmbient() {
+    if (!ready() || ambient || document.hidden) return;
+    const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+    const lfo = ctx.createOscillator(), lfoGain = ctx.createGain(), w = windParams(alt);
+    src.buffer = getNoise(); src.loop = true;
+    filter.type = "bandpass"; filter.frequency.value = w.f; filter.Q.value = w.q;
+    gain.gain.value = .0001; gain.gain.setTargetAtTime(w.v, ctx.currentTime, .6);
+    lfo.frequency.value = .13; lfoGain.gain.value = w.v * .35;
+    lfo.connect(lfoGain); lfoGain.connect(gain.gain);
+    src.connect(filter); filter.connect(gain); gain.connect(master);
+    src.start(); lfo.start();
+    ambient = { src, lfo, filter, gain, lfoGain };
+  }
+  function unlock() {
+    try {
+      if (!AudioCtor) return;
+      if (!ctx) {
+        ctx = new AudioCtor(); master = ctx.createGain();
+        master.gain.value = muted ? 0 : LEVEL; master.connect(ctx.destination);
+      }
+      if (ctx.state === "suspended") ctx.resume().then(() => startAmbient()).catch(() => {});
+      startAmbient();
+    } catch (e) {}
+  }
+  function getNoise() {
+    if (noiseBuffer) return noiseBuffer;
+    noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    return noiseBuffer;
+  }
+  function track(src) { voices.add(src); src.onended = () => voices.delete(src); }
+  function tone(freq, dur, vol = .08, delay = 0, endFreq = 0, type = "sine") {
+    if (!ready()) return;
+    const at = ctx.currentTime + delay, osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(freq, at);
+    if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, at + dur);
+    gain.gain.setValueAtTime(.0001, at);
+    gain.gain.exponentialRampToValueAtTime(Math.max(.0001, vol), at + .012);
+    gain.gain.exponentialRampToValueAtTime(.0001, at + dur);
+    osc.connect(gain); gain.connect(master); track(osc);
+    osc.start(at); osc.stop(at + dur + .02);
+  }
+  function noise(dur, vol, frequency, delay = 0, type = "lowpass", attack = .012, endFreq = 0) {
+    if (!ready()) return;
+    const at = ctx.currentTime + delay, src = ctx.createBufferSource();
+    const filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+    src.buffer = getNoise(); filter.type = type; filter.frequency.setValueAtTime(frequency, at);
+    if (endFreq) filter.frequency.exponentialRampToValueAtTime(endFreq, at + dur);
+    gain.gain.setValueAtTime(.0001, at);
+    gain.gain.exponentialRampToValueAtTime(Math.max(.0001, vol), at + attack);
+    gain.gain.exponentialRampToValueAtTime(.0001, at + dur);
+    src.connect(filter); filter.connect(gain); gain.connect(master); track(src);
+    src.start(at); src.stop(at + dur + .02);
+  }
+  function stopEffects() {
+    try { voices.forEach(src => { try { src.stop(); } catch (e) {} }); voices.clear(); } catch (e) {}
+  }
+  function stopAmbient() {
+    if (!ambient) return;
+    const a = ambient; ambient = null;
+    try {
+      a.gain.gain.cancelScheduledValues(ctx.currentTime);
+      a.lfoGain.gain.value = 0;
+      a.gain.gain.setTargetAtTime(.0001, ctx.currentTime, .05);
+      a.src.stop(ctx.currentTime + .3); a.lfo.stop(ctx.currentTime + .3);
+    } catch (e) {}
+  }
+  function stopAll() { stopEffects(); stopAmbient(); }
+  const effect = fn => (...a) => { try { if (ready()) fn(...a); } catch (e) {} };
+  const SIZE = { 1: .25, 2: .45, 4: .7, 6: 1 };
+
+  document.addEventListener("visibilitychange", () => {
+    try { if (document.hidden) stopAll(); else if (active) unlock(); } catch (e) {}
+  });
+
+  return {
+    unlock,
+    isMuted: () => muted,
+    isSupported: () => !!AudioCtor,
+    setActive(v) { try { active = v; if (active) unlock(); else stopAll(); } catch (e) {} },
+    setMuted(v) {
+      muted = v;
+      try { localStorage.setItem("gd_muted", v ? "1" : "0"); } catch (e) {}
+      try {
+        if (master) master.gain.setTargetAtTime(v ? 0 : LEVEL, ctx.currentTime, .02);
+        if (v) stopAll(); else unlock();
+      } catch (e) {}
+    },
+    setAltitude(a) {                       // 0 = stadium rumble, 1 = thin high wind
+      alt = Math.min(1, Math.max(0, a));
+      try {
+        if (!ambient) return;
+        const w = windParams(alt), now = ctx.currentTime;
+        ambient.filter.frequency.setTargetAtTime(w.f, now, 1.2);
+        ambient.filter.Q.setTargetAtTime(w.q, now, 1.2);
+        ambient.gain.gain.setTargetAtTime(w.v, now, 1.2);
+        ambient.lfoGain.gain.setTargetAtTime(w.v * .35, now, 1.2);
+      } catch (e) {}
+    },
+    stopEffects,
+    click: effect(() => tone(420, .045, .045)),
+    tick: effect(() => tone(640, .035, .04)),
+    thud: effect(() => { tone(95, .14, .14, 0, 45); noise(.09, .035, 240); }),
+    correct: effect(() => { tone(523, .2, .075); tone(659, .2, .07, .07); tone(784, .25, .065, .14); }),
+    crack: effect(() => { noise(.06, .12, 1400, 0, "highpass"); tone(170, .055, .04, 0, 100, "square"); }),
+    whoosh: effect(runs => {
+      const s = SIZE[runs] || .4;
+      noise(.25 + s * .6, .03 + s * .05, 300, .03, "bandpass", .08 + s * .1, 700 + s * 2400);
+      if (runs === 6) [1568, 2093, 2637].forEach((f, i) => tone(f, .25, .022, .35 + i * .07));
+    }),
+    crowd: effect(size => noise(size === 2 ? 1.5 : 1, size === 2 ? .15 : .1, 750, 0, "lowpass", .16)),
+    drop: effect(() => tone(760, .7, .045, .35, 170, "triangle")),
+    egg: effect(() => {
+      noise(.05, .12, 2500, 0, "highpass"); noise(.04, .09, 3200, .06, "highpass");
+      noise(.14, .05, 1800, .12, "bandpass"); tone(1320, .08, .03, .02); tone(990, .1, .025, .1);
+    })
+  };
+})();
+
+const ALT_GAIN = { 0: 0, 1: 20, 2: 50, 4: 120, 6: 300 };   // metres climbed per outcome
+const PREVIEW_RUNS = (() => {
+  const f = new URLSearchParams(location.search).get("runs");
+  return f !== null && [0, 1, 2, 4, 6].includes(Number(f)) ? Number(f) : null;
+})();
+
+function pickRuns(r) {
+  // Preview any shot with e.g. /?runs=6 (animation only, scoring is unaffected)
+  if (PREVIEW_RUNS !== null) return PREVIEW_RUNS;
+  if (r.outcome && ALT_GAIN[r.outcome.runs] !== undefined) return r.outcome.runs;
+  return r.status === "valid" ? 2 : 0;
+}
+
+/* Altitude is display only. It is cached per user and day so a resumed game
+   keeps its height on this device; /result does not return it. */
+function altKey() { return `gd_alt_${playDate}_${username}`; }
+function loadRunsLog() {
+  try { const v = JSON.parse(localStorage.getItem(altKey()) || "{}"); return v && typeof v === "object" ? v : {}; }
+  catch (e) { return {}; }
+}
+function saveRunsLog() {
+  if (PREVIEW_RUNS !== null) return;                 // previews never pollute the cache
+  try { localStorage.setItem(altKey(), JSON.stringify(runsLog)); } catch (e) {}
+}
+function showAltitude(n) { $("alt").textContent = Math.round(n).toLocaleString("en-US"); }
+function tweenAltitude(from, to) {
+  cancelAnimationFrame(altRaf); altRaf = 0;
+  if (from === to || !scene.canRun()) { showAltitude(to); return; }
+  const begin = performance.now() + 150, D = 1200;
+  const stepAlt = now => {
+    const u = Math.min(1, Math.max(0, (now - begin) / D));
+    showAltitude(from + (to - from) * (1 - Math.pow(1 - u, 3)));
+    altRaf = u < 1 ? requestAnimationFrame(stepAlt) : 0;
+  };
+  altRaf = requestAnimationFrame(stepAlt);
+}
+
+function syncToggle() { $("animToggle").textContent = "Animation: " + (scene.isEnabled() ? "on" : "off"); }
+function syncSoundToggle() {
+  const b = $("soundToggle");
+  b.textContent = sound.isSupported() ? "Sound: " + (sound.isMuted() ? "off" : "on") : "Sound: unavailable";
+  b.disabled = !sound.isSupported();
+  b.setAttribute("aria-pressed", String(!sound.isMuted()));
+}
+function updateProgress(count) {
+  const pips = $("pips");
+  if (pips.children.length !== questions.length) {
+    pips.replaceChildren();
+    questions.forEach(() => pips.appendChild(document.createElement("span")));
+  }
+  [...pips.children].forEach((pip, i) => pip.classList.toggle("lit", i < count));
+  sound.setAltitude(questions.length ? count / questions.length : 0);
+}
+function setPlayChrome(on) {
+  document.body.classList.toggle("playing", on);
+  $("hud").classList.toggle("hidden", !on);
+  if (on) scene.activate(); else scene.deactivate();
+  sound.setActive(on);
+  if (!on) $("game").removeAttribute("style");
+}
+function frameScene() {
+  // Tell the scene which strip of screen is free between the HUD and the panel.
+  try {
+    if (!document.body.classList.contains("playing")) return;
+    const top = $("hud").getBoundingClientRect().bottom;
+    const game = $("game");
+    const bottom = game.classList.contains("hidden") ? innerHeight : game.getBoundingClientRect().top;
+    scene.setFrame(top, bottom);
+  } catch (e) {}
+}
+function keepAnswerVisible() {
+  if (!questionLive) return;
+  const a = $("answer"), r = a.getBoundingClientRect(), vv = window.visualViewport;
+  const top = (vv ? vv.offsetTop : 0) + 8;
+  const bottom = (vv ? vv.offsetTop + vv.height : innerHeight) - 8;
+  if (r.bottom > bottom || r.top < top) a.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+}
+function syncViewport() {
+  if (!document.body.classList.contains("playing")) return;
+  const vv = window.visualViewport;
+  const height = vv ? vv.height : innerHeight, offset = vv ? vv.offsetTop : 0;
+  const keyboardInset = Math.max(0, innerHeight - height - offset);
+  // On small screens the sound/animation buttons sit at the bottom: keep clear of them.
+  const smallScreen = !!(window.matchMedia && matchMedia("(max-width: 600px), (max-height: 500px)").matches);
+  const floor = smallScreen && keyboardInset < 40 ? 48 : 8;
+  $("game").style.maxHeight = `${Math.max(180, height - floor - (height < 500 ? 12 : 60))}px`;
+  $("game").style.bottom = `calc(${Math.max(floor, keyboardInset + 8)}px + env(safe-area-inset-bottom))`;
+  if (document.activeElement === $("answer")) requestAnimationFrame(keepAnswerVisible);
+  frameScene();
+}
+function beginQuestion() {
+  if (questionLive || answered || $("game").classList.contains("hidden")) return;
+  questionLive = true;
+  clearTimeout(introTimeout); introTimeout = null;
+  scene.hold();
+  $("introUI").classList.add("hidden");
+  $("outcomeUI").classList.add("hidden");
+  $("questionUI").classList.remove("hidden");
+  $("answer").disabled = false; $("submit").disabled = false;
+  startedAt = Date.now();                    // the intro never consumes answer time
+  clearInterval(tick);
+  tick = setInterval(updateTimer, 200);
+  updateTimer();
+  syncViewport();
+  try { $("answer").focus({ preventScroll: true }); } catch (e) { $("answer").focus(); }
+  setTimeout(keepAnswerVisible, 50);
+}
+function introActive() {
+  return !questionLive && !answered && !$("game").classList.contains("hidden")
+      && !$("introUI").classList.contains("hidden");
+}
+function skipIntro() { sound.click(); beginQuestion(); }
+
+syncToggle(); syncSoundToggle();
+$("soundToggle").onclick = () => {
+  sound.setMuted(!sound.isMuted()); syncSoundToggle();
+  if (!sound.isMuted()) sound.click();
+};
+$("animToggle").onclick = () => {
+  sound.click();
+  const on = !scene.isEnabled();
+  scene.setEnabled(on); syncToggle();
+  if ($("game").classList.contains("hidden")) return;
+  if (!on && !questionLive && !answered) beginQuestion();
+  else if (on && questionLive) scene.hold();
+  else if (on && answered) scene.restore();
+};
+// A native button supplies click, tap, Enter and Space activation.
+$("skipIntro").onclick = skipIntro;
+// Tap anywhere, Enter or Space also skip. Events that started before the intro
+// (the Next click that opened it) are ignored by timestamp.
+document.addEventListener("click", e => {
+  if (!introActive() || e.timeStamp < introShownAt) return;
+  if (e.target.closest && e.target.closest("#controls, button")) return;
+  skipIntro();
+});
+document.addEventListener("keydown", e => {
+  if (!introActive() || e.timeStamp < introShownAt || e.repeat) return;
+  if (e.key !== "Enter" && e.key !== " ") return;
+  if (e.target.closest && e.target.closest("button")) return;   // the button handles itself
+  e.preventDefault(); skipIntro();
+});
+window.addEventListener("resize", syncViewport);
+if (window.visualViewport) {
+  visualViewport.addEventListener("resize", syncViewport);
+  visualViewport.addEventListener("scroll", syncViewport);
+}
+$("answer").addEventListener("focus", () => setTimeout(keepAnswerVisible, 50));
+
+/* ---------- quiz flow ---------- */
 $("username").value = localStorage.getItem("gd_user") || "";
 
 $("start").onclick = async () => {
+  sound.unlock();                       // created/resumed inside the Start gesture
   username = $("username").value.trim();
   $("loginMsg").textContent = "";
   let d, s;
@@ -101,7 +1157,7 @@ $("start").onclick = async () => {
     d = await api("/daily");
     s = await api("/status?username=" + encodeURIComponent(username));
   } catch (e) { $("loginMsg").textContent = e.detail; return; }
-  questions = d.questions; timerSeconds = d.timer_seconds;
+  questions = d.questions; timerSeconds = d.timer_seconds; playDate = d.play_date;
   localStorage.setItem("gd_user", username);
   const done = new Set(s.answered_question_ids);
   idx = questions.findIndex(q => !done.has(q.question_id));
@@ -111,40 +1167,77 @@ $("start").onclick = async () => {
     showDone("You've already played today. Here are your results.");
     return;
   }
+  runsLog = loadRunsLog();
+  altitude = questions.reduce((sum, q) =>
+    sum + (done.has(q.question_id) ? (ALT_GAIN[runsLog[q.question_id]] || 0) : 0), 0);
+  showAltitude(altitude);
   try {
     const prev = await api("/result?username=" + encodeURIComponent(username));
     liveScore = prev.total_points;
   } catch (e) { liveScore = 0; }
   $("liveScore").textContent = liveScore;
+  scene.setTotal(questions.length);
+  setPlayChrome(true);
   $("game").classList.remove("hidden");
   showQuestion();
+  sound.click();
 };
 $("username").addEventListener("keydown", e => { if (e.key === "Enter") $("start").click(); });
 
 function showQuestion() {
   const q = questions[idx];
-  answered = false; busy = false;
+  answered = false; busy = false; questionLive = false;
+  clearTimeout(introTimeout); introTimeout = null;
+  clearInterval(tick); sound.stopEffects(); lastTickSecond = null;
+  cancelAnimationFrame(altRaf); altRaf = 0; showAltitude(altitude);
   $("barFill").className = "";
+  $("barFill").style.width = "100%";
   $("barFill").parentElement.classList.remove("urgent");
   $("secs").classList.remove("urgent");
+  $("secs").textContent = timerSeconds;
   $("progress").textContent = `Question ${idx + 1} of ${questions.length}`;
   $("prompt").textContent = q.prompt;
   $("feedback").textContent = "";
-  $("answer").value = ""; $("answer").disabled = false; $("answer").focus();
-  $("submit").disabled = false;
+  $("outcomeLabel").textContent = ""; $("outcomeLabel").className = "";
+  $("outcomeAlt").textContent = "";
+  $("outcomeDetail").textContent = "";
+  $("answer").value = ""; $("answer").disabled = true;
+  $("submit").disabled = true;
+  $("questionUI").classList.add("hidden");
+  $("outcomeUI").classList.add("hidden");
   $("next").classList.add("hidden");
-  startedAt = Date.now();
-  clearInterval(tick);
-  tick = setInterval(updateTimer, 200);
-  updateTimer();
+  scene.reset(idx);
+  updateProgress(idx);
+  if (scene.canRun()) {
+    $("introText").textContent = idx === 0 ? "Floodlights on. Ball on the launch pad…"
+                                           : `Delivery ${idx + 1}: ball on the launch pad…`;
+    $("introUI").classList.remove("hidden");
+    introShownAt = performance.now();
+    // Fallback in case the scene never reports back; waits while the tab is hidden.
+    const fallback = () => {
+      if (document.hidden) { introTimeout = setTimeout(fallback, 500); return; }
+      beginQuestion();
+    };
+    introTimeout = setTimeout(fallback, scene.introMs() + 600);
+    scene.runup(beginQuestion);
+  } else {
+    $("introUI").classList.add("hidden");
+    beginQuestion();
+  }
+  syncViewport();
 }
 
 function updateTimer() {
+  if (!questionLive || answered) return;
   const elapsed = (Date.now() - startedAt) / 1000;
   const left = Math.max(0, timerSeconds - elapsed);
   const pct = left / timerSeconds * 100;
   const fill = $("barFill");
   $("secs").textContent = Math.ceil(left);
+  const whole = Math.ceil(left);
+  if (whole > 0 && whole <= 5 && whole !== lastTickSecond) {
+    lastTickSecond = whole; sound.tick();
+  }
   fill.style.width = pct + "%";
   fill.className = pct > 50 ? "" : pct >= 20 ? "mid" : "low";
   const urgent = left > 0 && left <= 5 && !answered;
@@ -153,8 +1246,11 @@ function updateTimer() {
   if (left <= 0 && !answered) send(true);
 }
 
+const RUN_LABEL = { 0: "GOLDEN DUCK!", 1: "1 RUN", 2: "2 RUNS", 4: "FOUR!", 6: "SIX!" };
+
 async function send(final) {
-  if (answered || busy) return;
+  if (!questionLive || answered || busy) return;
+  if (!final) sound.click();
   busy = true;
   $("submit").disabled = true;
   const typed = $("answer").value.trim() || "-";
@@ -174,33 +1270,64 @@ async function send(final) {
 
   // Not final yet: the player can change the answer while time remains.
   if (r && r.retry) {
+    scene.groan(); sound.thud();         // duck shakes its head; the question stays open
     if (r.counted_as) $("answer").value = r.counted_as;
     fb.innerHTML = `<p class="bad">✗ Incorrect</p>`;
     $("submit").disabled = false;
     $("answer").focus(); $("answer").select();
+    frameScene();
     return;
   }
 
   // Final answer
-  answered = true;
+  answered = true; questionLive = false;
   clearInterval(tick);
   $("barFill").parentElement.classList.remove("urgent");
   $("secs").classList.remove("urgent");
   $("answer").disabled = true; $("submit").disabled = true;
+  $("questionUI").classList.add("hidden");
+  $("outcomeUI").classList.remove("hidden");
   if (err) {
+    $("outcomeLabel").textContent = "Submission unavailable";
+    $("outcomeAlt").textContent = "";
+    $("outcomeDetail").textContent = "";
     fb.innerHTML = `<p class="bad">${esc(err.detail)}</p>`;
   } else {
     if (r.counted_as) $("answer").value = r.counted_as;
+    const runs = pickRuns(r), gain = ALT_GAIN[runs], from = altitude;
+    runsLog[questions[idx].question_id] = runs; saveRunsLog();
+    altitude += gain;
+    $("outcomeLabel").textContent = RUN_LABEL[runs];
+    $("outcomeLabel").className = runs === 0 ? "duck" : "";
+    $("outcomeAlt").textContent = gain
+      ? `+${gain} m · now at ${altitude.toLocaleString("en-US")} m`
+      : `Ball dropped · still at ${altitude.toLocaleString("en-US")} m`;
+    $("outcomeDetail").innerHTML = `You: ${esc(typed)}` +
+      (r.counted_as ? ` &middot; Counted as ${esc(r.counted_as)}` : "");
+    updateProgress(idx + 1);
     if (r.status === "valid") {
       liveScore += r.points;
       $("liveScore").textContent = liveScore;
       fb.innerHTML = `<p class="ok">✓ Correct: +${r.points} points</p>`;
+      sound.correct();
     } else {
-      fb.innerHTML = `<p class="bad">✗ Incorrect</p>`;
+      fb.innerHTML = `<p class="bad">✗ Incorrect · ${r.points} points</p>`;
     }
+    if (runs === 0) {
+      sound.drop();
+      if (!scene.canRun()) sound.egg();   // otherwise the scene cues it when the egg cracks
+    } else {
+      sound.crack(); sound.whoosh(runs);
+      if (runs === 4) sound.crowd(1);
+      if (runs === 6) sound.crowd(2);
+    }
+    scene.deliver(runs, gain, cueName => { if (cueName === "egg") sound.egg(); });
+    tweenAltitude(from, altitude);      // visual only; Next stays available immediately
   }
   $("next").textContent = idx + 1 < questions.length ? "Next" : "See results";
   $("next").classList.remove("hidden");
+  try { $("next").focus({ preventScroll: true }); } catch (e) {}
+  frameScene();
 }
 
 $("submit").onclick = () => send(false);
@@ -208,9 +1335,11 @@ $("answer").addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); send(false); }
 });
 
+// A held Enter key must not skip straight through the outcome.
+$("next").addEventListener("keydown", e => { if (e.repeat) e.preventDefault(); });
 $("next").onclick = () => {
   idx++;
-  if (idx < questions.length) return showQuestion();
+  if (idx < questions.length) { showQuestion(); sound.click(); return; }
   showDone("");
 };
 
@@ -252,11 +1381,45 @@ function drawCurve(hist, bin, mine) {
   </svg>`;
 }
 
+/* Share text built only from /result fields. /result has no altitude or runs,
+   so the altitude part of the share line is intentionally left out. */
+function shareText(r) {
+  const marks = r.answers.map(a => !a.answered ? "⬜" : a.is_valid ? "🟨" : "🥚").join("");
+  let text = `Golden Duck ${r.play_date} - ${r.total_points} pts`;
+  text += r.percentile != null ? ` - better than ${r.percentile}%` : " - first to finish";
+  return `${text}\n${marks}`;
+}
+$("copyResult").onclick = async () => {
+  if (!lastResult) return;
+  const text = shareText(lastResult);
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const area = document.createElement("textarea");
+      area.value = text; area.style.cssText = "position:fixed;opacity:0";
+      document.body.appendChild(area); area.select();
+      const copied = document.execCommand("copy"); area.remove();
+      if (!copied) throw new Error("copy failed");
+    }
+    $("copyMsg").textContent = " Copied!";
+  } catch (e) {
+    $("copyMsg").textContent = " Copy failed. Please try again.";
+  }
+};
+
 async function showDone(note) {
+  questionLive = false;
+  clearTimeout(introTimeout); introTimeout = null;
+  clearInterval(tick);
+  cancelAnimationFrame(altRaf); altRaf = 0;
+  setPlayChrome(false);
   $("game").classList.add("hidden");
   $("done").classList.remove("hidden");
   $("doneNote").textContent = note;
   const r = await api("/result?username=" + encodeURIComponent(username));
+  lastResult = r;
+  $("copyMsg").textContent = "";
   $("total").textContent = r.total_points;
 
   if (r.percentile == null) {
