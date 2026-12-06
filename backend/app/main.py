@@ -11,8 +11,9 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from app.auth import ApiError, authorize, clean_username
-from app.clock import GAME_TZ, today
+from app.clock import FINALIZE_AT, GAME_TZ, can_finalize, finalizes_at, today
 from app.config import DATABASE_URL as DB_DSN, REDIS_URL
+from app.finalize import finalize_day, finalize_pending, is_final, resolve_play_date
 from app.matcher import PlayerIndex
 from app.ratelimit import SUBMIT_LIMITS, RateLimiter
 from app.rollout import ensure_day
@@ -43,15 +44,33 @@ def prepare_days():
             conn.close()
 
 
+def finalize_closed_days():
+    """Compute final points for every closed day not finalized yet. Safe any time:
+    finalize_day() refuses days that have not closed and is idempotent."""
+    conn = None
+    try:
+        conn = get_conn()
+        for r in finalize_pending(conn):
+            print(f"[finalize] {r}")
+    except Exception as e:
+        print(f"[finalize] failed: {e}")
+    finally:
+        if conn:
+            conn.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.index = PlayerIndex(DB_DSN)  # load players and aliases once
     app.state.limiter = RateLimiter(REDIS_URL)
     prepare_days()
+    finalize_closed_days()      # catch up, e.g. after the host slept through 00:30
     sched = BackgroundScheduler(timezone=GAME_TZ)
     # Idempotent, so running it several times a day is harmless.
     sched.add_job(prepare_days, "cron", hour="0,12,23", minute=30,
                   id="prepare_days", replace_existing=True)
+    sched.add_job(finalize_closed_days, "cron", hour=FINALIZE_AT.hour,
+                  minute=FINALIZE_AT.minute, id="finalize", replace_existing=True)
     sched.start()
     yield
     sched.shutdown(wait=False)
@@ -64,6 +83,8 @@ app = FastAPI(title="Golden Duck", lifespan=lifespan)
 def api_error(request: Request, e: ApiError):
     """Auth, validation and rate-limit errors: {"error": ..., "retry_after": N}."""
     body, headers = {"error": e.error}, {}
+    if e.code:
+        body["code"] = e.code
     if e.retry_after is not None:
         body["retry_after"] = e.retry_after
         headers["Retry-After"] = str(e.retry_after)
@@ -145,6 +166,7 @@ class SubmitIn(BaseModel):
     answer: str = Field(min_length=1, max_length=100)
     elapsed_ms: int = Field(ge=0)
     final: bool = False
+    play_date: date | None = None   # the set being played; omitted = today
 
 
 @app.post("/submit")
@@ -154,11 +176,12 @@ def submit(body: SubmitIn, request: Request,
     # Behind a proxy, run uvicorn with --proxy-headers so this is the real client IP.
     ip = request.client.host if request.client else "unknown"
     app.state.limiter.check("submit", SUBMIT_LIMITS, user=username.lower(), ip=ip)
+    play_date = resolve_play_date(body.play_date)   # yesterday only until 00:10, else 409
     conn = get_conn()
     try:
         return process_submission(
             conn, app.state.index, username, body.question_id,
-            body.answer, body.elapsed_ms, today(), body.final, token=x_player_token,
+            body.answer, body.elapsed_ms, play_date, body.final, token=x_player_token,
         )
     except SubmitError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
@@ -176,12 +199,27 @@ def result(username: str, play_date: date | None = None,
         with conn:                      # commit a first-time claim of an old name
             with conn.cursor() as cur:
                 uid, new_token = authorize(cur, username, x_player_token, create=False)
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute("SELECT username FROM users WHERE user_id = %s", (uid,))
+                username = cur.fetchone()[0]          # display casing (first typed)
 
+        # A closed past day that nobody has finalized yet (e.g. the host slept
+        # through 00:30): finalize it now. finalize_day refuses open days.
+        with conn.cursor() as cur:
+            final = is_final(cur, play_date)
+        conn.rollback()
+        if not final and can_finalize(play_date):
+            final = finalize_day(conn, play_date)["status"] in ("finalized", "already", "empty")
+        # Final days use final_points; today (or an open day) uses provisional points.
+        # These are fixed strings, never user input.
+        PTS = "COALESCE(final_points, points)" if final else "points"
+        S_PTS = "COALESCE(s.final_points, s.points)" if final else "s.points"
+
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
                 "SELECT ds.position, q.prompt, s.raw_answer, s.matched_key, "
                 "       COALESCE(p.full_name, p.name) AS counted_as, "
-                "       s.match_method, s.is_valid, s.points "
+                "       s.match_method, s.is_valid, " + S_PTS + " AS points, "
+                "       s.points AS provisional_points "
                 "FROM daily_sets ds "
                 "JOIN questions q USING (question_id) "
                 "LEFT JOIN submissions s ON s.question_id = ds.question_id "
@@ -197,7 +235,7 @@ def result(username: str, play_date: date | None = None,
             # Compare with the other players who finished every question that day.
             cur.execute(
                 "WITH t AS ("
-                "  SELECT user_id, SUM(points)::int AS total FROM submissions "
+                "  SELECT user_id, SUM(" + PTS + ")::int AS total FROM submissions "
                 "  WHERE play_date = %s GROUP BY user_id HAVING COUNT(*) = %s) "
                 "SELECT COUNT(*) FILTER (WHERE user_id <> %s) AS others, "
                 "       COUNT(*) FILTER (WHERE user_id <> %s AND total < %s) AS below, "
@@ -209,7 +247,7 @@ def result(username: str, play_date: date | None = None,
 
             cur.execute(
                 "WITH t AS ("
-                "  SELECT SUM(points)::int AS total FROM submissions "
+                "  SELECT SUM(" + PTS + ")::int AS total FROM submissions "
                 "  WHERE play_date = %s GROUP BY user_id HAVING COUNT(*) = %s) "
                 "SELECT (total / %s) * %s AS start, COUNT(*) AS count "
                 "FROM t GROUP BY 1 ORDER BY 1",
@@ -233,13 +271,16 @@ def result(username: str, play_date: date | None = None,
             "counted_as": r["counted_as"],
             "match_method": r["match_method"],
             "is_valid": r["is_valid"],
-            "points": r["points"] or 0,
+            "points": r["points"] or 0,                       # final if the day is final
+            "provisional_points": r["provisional_points"] or 0,   # shown at submit time
         }
         for r in rows
     ]
     return {
         "username": username,
         "play_date": play_date.isoformat(),
+        "final": final,
+        "finalizes_at": finalizes_at(play_date).isoformat(),
         "total_points": my_total,
         "answers": answers,
         "percentile": percentile,
@@ -250,38 +291,6 @@ def result(username: str, play_date: date | None = None,
     }
 
 
-@app.get("/leaderboard")
-def leaderboard(play_date: date | None = None, limit: int = 20):
-    play_date = play_date or today()
-    limit = max(1, min(limit, 100))
-    conn = get_conn()
-    try:
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(
-                "SELECT u.username, SUM(s.points) AS total_points, "
-                "       COUNT(*) FILTER (WHERE s.is_valid) AS correct, "
-                "       SUM(s.elapsed_ms) AS total_ms "
-                "FROM submissions s JOIN users u USING (user_id) "
-                "WHERE s.play_date = %s "
-                "GROUP BY u.username "
-                "ORDER BY total_points DESC, total_ms ASC LIMIT %s",
-                (play_date, limit),
-            )
-            rows = cur.fetchall()
-    finally:
-        conn.close()
-
-    return {
-        "play_date": play_date.isoformat(),
-        "leaderboard": [
-            {"rank": i, "username": r["username"],
-             "total_points": int(r["total_points"]),
-             "correct": r["correct"]}
-            for i, r in enumerate(rows, start=1)
-        ],
-    }
-
-
 @app.get("/status")
 def user_status(username: str, play_date: date | None = None):
     play_date = play_date or today()
@@ -289,10 +298,16 @@ def user_status(username: str, play_date: date | None = None):
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            # Names match case-insensitively; reply with the casing first used.
+            cur.execute("SELECT username FROM users WHERE lower(username) = lower(%s)",
+                        (name,))
+            row = cur.fetchone()
+            if row:
+                name = row[0]
             cur.execute(
                 "SELECT s.question_id FROM submissions s "
                 "JOIN users u USING (user_id) "
-                "WHERE u.username = %s AND s.play_date = %s",
+                "WHERE lower(u.username) = lower(%s) AND s.play_date = %s",
                 (name, play_date),
             )
             answered = [r[0] for r in cur.fetchall()]

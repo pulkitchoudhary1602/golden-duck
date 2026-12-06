@@ -16,6 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
 failures = 0
@@ -84,6 +85,22 @@ def main():
     check("/result for an unknown name -> 404", s == 404, f"{s}")
     s, _, _ = call("GET", "/daily")
     check("/daily stays public", s == 200, f"{s}")
+    s, _, _ = call("GET", "/leaderboard")
+    check("/leaderboard is gone", s == 404, f"{s}")
+
+    # 1b. names are case-insensitive: "TEST_AUTH_x" is the same player as "test_auth_x"
+    upper = name.upper()
+    s, b, _ = submit(qid, upper)
+    check("other casing without a token -> 401 (same player, not a new name)",
+          s == 401, f"{s} {b}")
+    s, b, _ = submit(qid, upper, token)
+    check("other casing with the right token works, no new token", s == 200
+          and "player_token" not in b, f"{s}")
+    s, b, _ = call("GET", "/status?username=" + upper)
+    check("/status keeps the casing first used", b.get("username") == name, f"{b}")
+    s, b, _ = call("GET", "/result?username=" + upper, token=token)
+    check("/result by other casing -> 200, shows first casing",
+          s == 200 and b.get("username") == name, f"{s} {b.get('username')}")
     cooldown()
 
     # 2. normal fast play is allowed
@@ -122,6 +139,30 @@ def main():
     check("whitespace is trimmed", s == 200 and b.get("username") == "test_trim", f"{s} {b}")
     s, _, _ = call("GET", "/status?username=" + "y" * 24)
     check("24 characters is accepted", s == 200, f"{s}")
+    cooldown()
+
+    # 5. which day an answer counts for (end-of-day rescoring)
+    today = date.fromisoformat(daily["play_date"])
+    name = new_name()
+    s, b, _ = submit(qid, name)
+    token = b.get("player_token")
+    s, b, _ = call("POST", "/submit", {"username": name, "question_id": qid, "answer": "-",
+                                       "elapsed_ms": 500, "final": False,
+                                       "play_date": daily["play_date"]}, token)
+    check("play_date = today is accepted", s == 200, f"{s} {b}")
+    old = (today - timedelta(days=2)).isoformat()
+    s, b, _ = call("POST", "/submit", {"username": name, "question_id": qid, "answer": "-",
+                                       "elapsed_ms": 500, "final": False, "play_date": old}, token)
+    check("an answer for a closed day gets 409 with code day_closed",
+          s == 409 and b.get("code") == "day_closed" and "error" in b, f"{s} {b}")
+    s, b, _ = call("POST", "/submit", {"username": name, "question_id": qid, "answer": "-",
+                                       "elapsed_ms": 500, "final": False,
+                                       "play_date": (today + timedelta(days=1)).isoformat()}, token)
+    check("an answer for tomorrow gets 400", s == 400, f"{s} {b}")
+    s, b, _ = call("GET", f"/result?username={name}", token=token)
+    check("/result has final=false, finalizes_at and provisional_points today",
+          s == 200 and b.get("final") is False and "finalizes_at" in b
+          and all("provisional_points" in a for a in b.get("answers", [])), f"{s}")
 
     print(f"\n{'ALL CHECKS PASSED' if not failures else f'{failures} CHECK(S) FAILED'}")
     sys.exit(1 if failures else 0)

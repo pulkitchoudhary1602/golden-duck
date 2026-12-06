@@ -90,6 +90,11 @@
   #next { width: 100%; min-height: 50px; margin-top: 10px; font-size: 18px;
           box-shadow: 0 3px 0 #a97600; }
   #copyMsg { min-height: 20px; margin-top: 6px; }
+  .note { color: #5a4a00; font-weight: 600; }
+  .playing #feedback .note { color: #9fe3ff; }
+  .was { color: #999; font-size: 12px; font-weight: 400; }
+  #yesterdayNote { margin-top: 10px; padding: 8px 10px; background: #fff8e1; border-radius: 8px; }
+  #yesterdayNote:empty { display: none; }
   @media (max-width: 600px) {
     #hud { width: calc(100% - 16px); padding: 9px 10px; }
     #hudTop { padding-right: 0; gap: 6px; }
@@ -172,6 +177,8 @@
   <h2 style="margin:4px 0 0">Your score: <span id="total">0</span> points</h2>
   <p class="big" id="percentileText"></p>
   <div class="muted" id="percentileNote"></div>
+  <div class="muted" id="finalNote"></div>
+  <div class="muted" id="yesterdayNote"></div>
   <div id="curveBox"></div>
   <button id="copyResult" type="button">Copy result</button>
   <span id="copyMsg" class="muted" role="status"></span>
@@ -187,6 +194,7 @@ let startedAt = 0, tick = null, answered = false, busy = false;
 let liveScore = 0, introTimeout = null, questionLive = false;
 let lastTickSecond = null, lastResult = null, introShownAt = 0;
 let playDate = "", runsLog = {}, altitude = 0, altRaf = 0, blockedUntil = 0;
+let pendingNotice = "";   // shown once after yesterday's set closed mid-game
 
 /* Name ownership: the server issues a token the first time a name plays; we keep
    it per name and send it on /submit and /result. */
@@ -205,7 +213,7 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     const msg = data.error || (typeof data.detail === "string" ? data.detail : "")
              || "Something went wrong. Please try again.";
-    throw { status: res.status, detail: msg, retryAfter: data.retry_after };
+    throw { status: res.status, detail: msg, retryAfter: data.retry_after, code: data.code };
   }
   if (data.player_token && username) saveToken(username, data.player_token);
   return data;
@@ -1171,25 +1179,26 @@ $("start").onclick = async () => {
   let d, s;
   try {
     d = await api("/daily");
-    s = await api("/status?username=" + encodeURIComponent(username));
+    s = await api("/status?username=" + encodeURIComponent(username) + "&play_date=" + d.play_date);
   } catch (e) { $("loginMsg").textContent = e.detail; return; }
+  username = s.username;                // trimmed, in the casing the name was first used
   // Check the name before playing: 401/403 means someone else owns it,
   // 404 means a brand-new name (it is claimed by the first answer).
   let prev = null;
   try {
-    prev = await api("/result?username=" + encodeURIComponent(username));
+    prev = await api("/result?username=" + encodeURIComponent(username) + "&play_date=" + d.play_date);
   } catch (e) {
     if (e.status !== 404) { $("loginMsg").textContent = e.detail; return; }
   }
-  username = s.username;                // the server's trimmed name
   questions = d.questions; timerSeconds = d.timer_seconds; playDate = d.play_date;
   localStorage.setItem("gd_user", username);
   const done = new Set(s.answered_question_ids);
   idx = questions.findIndex(q => !done.has(q.question_id));
   $("login").classList.add("hidden");
+  const notice = pendingNotice; pendingNotice = "";
   if (idx === -1) {
     idx = questions.length;
-    showDone("You've already played today. Here are your results.");
+    showDone((notice ? notice + " " : "") + "You've already played today. Here are your results.");
     return;
   }
   runsLog = loadRunsLog();
@@ -1202,6 +1211,10 @@ $("start").onclick = async () => {
   setPlayChrome(true);
   $("game").classList.remove("hidden");
   showQuestion();
+  if (notice) {
+    $("feedback").innerHTML = `<p class="note">${esc(notice)} Here are today's questions.</p>`;
+    frameScene();
+  }
   sound.click();
 };
 $("username").addEventListener("keydown", e => { if (e.key === "Enter") $("start").click(); });
@@ -1286,10 +1299,14 @@ async function send(final) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, question_id: questions[idx].question_id,
-                             answer: typed, elapsed_ms: elapsed, final })
+                             answer: typed, elapsed_ms: elapsed, final,
+                             play_date: playDate })
     });
   } catch (e) { err = e; }
   busy = false;
+
+  // Played past midnight and yesterday's set has closed: start today's set.
+  if (err && err.code === "day_closed") { restartForNewDay(err.detail); return; }
 
   // Too many requests: keep the question open and let the player try again shortly.
   if (err && err.status === 429) {
@@ -1362,6 +1379,18 @@ async function send(final) {
   $("next").classList.remove("hidden");
   try { $("next").focus({ preventScroll: true }); } catch (e) {}
   frameScene();
+}
+
+function restartForNewDay(msg) {
+  questionLive = false; answered = true; busy = false;
+  clearTimeout(introTimeout); introTimeout = null;
+  clearInterval(tick); sound.stopEffects();
+  cancelAnimationFrame(altRaf); altRaf = 0;
+  setPlayChrome(false);
+  $("game").classList.add("hidden"); $("done").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  pendingNotice = msg;
+  $("start").click();                   // loads today's set for the same name
 }
 
 $("submit").onclick = () => send(false);
@@ -1453,7 +1482,7 @@ async function showDone(note) {
   $("doneNote").textContent = note;
   let r;
   try {
-    r = await api("/result?username=" + encodeURIComponent(username));
+    r = await api("/result?username=" + encodeURIComponent(username) + "&play_date=" + playDate);
   } catch (e) {
     $("doneNote").textContent = (note ? note + " " : "") + "Couldn't load your results: " + e.detail;
     return;
@@ -1471,6 +1500,9 @@ async function showDone(note) {
       ? `Based on ${r.other_players} other ${r.other_players === 1 ? "player" : "players"} so far. This gets more accurate as more people play.`
       : `Compared with ${r.other_players} other players who finished today.`;
   }
+  $("finalNote").textContent = r.final
+    ? "Final scores for this day."
+    : "Provisional: final scores are set after midnight IST, when everyone's answers are in.";
   $("curveBox").innerHTML = r.other_players >= 10
     ? drawCurve(r.histogram, r.bin_size, r.total_points)
     : "";
@@ -1479,11 +1511,26 @@ async function showDone(note) {
     "<tr><th>Question</th><th>Your answer</th><th class='num'>Points</th></tr>" +
     r.answers.map(a => {
       const final = a.counted_as || a.your_answer || "No answer";
+      const was = r.final && a.answered && a.provisional_points !== a.points
+        ? ` <span class="was">(was ${a.provisional_points})</span>` : "";
       const mark = !a.answered ? "" : a.is_valid
         ? `<span class="ok">✓</span> ` : `<span class="bad">✗</span> `;
       return `<tr><td><div class="q">Q${a.position}. ${esc(a.prompt)}</div></td>` +
-             `<td>${mark}${esc(final)}</td><td class="num">${a.points}</td></tr>`;
+             `<td>${mark}${esc(final)}</td><td class="num">${a.points}${was}</td></tr>`;
     }).join("");
+  showYesterday();
+}
+
+/* One line on the results card with yesterday's final score, once it is final. */
+async function showYesterday() {
+  $("yesterdayNote").textContent = "";
+  const y = new Date(Date.parse(playDate + "T00:00:00Z") - 864e5).toISOString().slice(0, 10);
+  let r;
+  try { r = await api("/result?username=" + encodeURIComponent(username) + "&play_date=" + y); }
+  catch (e) { return; }                 // never played, or offline: show nothing
+  if (!r.final || !r.answers.some(a => a.answered)) return;
+  $("yesterdayNote").textContent = `Yesterday's final: ${r.total_points} pts` +
+    (r.percentile != null ? `, better than ${r.percentile}% of players.` : ".");
 }
 </script>
 </body>
