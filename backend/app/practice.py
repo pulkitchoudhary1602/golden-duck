@@ -10,14 +10,15 @@ import random
 from psycopg2.extras import RealDictCursor
 
 from app.auth import ApiError, authorize
-from app.rollout import DAY_SIZE, MAX_PER_DIFFICULTY, ORDER, _topic, caps_ok
+from app.rollout import (DAY_SIZE, MAX_PER_CATEGORY, MAX_PER_DIFFICULTY, ORDER, _topic,
+                         caps_ok)
 
 CATEGORIES = ("ipl", "t20i", "odi", "test", "cross")
 CATEGORY_LABELS = {"ipl": "IPL", "t20i": "T20Is", "odi": "ODIs", "test": "Tests",
                    "cross": "Cross-format", "all": "All"}
 SET_SIZE = DAY_SIZE              # 7
 RECENT_SETS = 3                  # avoid questions from the player's last 3 sets
-MAX_PER_CATEGORY = 3             # for category 'all'
+# MAX_PER_CATEGORY (3, from app.rollout) applies to category 'all'.
 START_LIMITS = (("user", 1, 10),   # one new set per 10 s per player
                 ("ip", 30, 60))
 NOT_FOUND = "That practice set was not found."

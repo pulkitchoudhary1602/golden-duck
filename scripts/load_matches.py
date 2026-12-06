@@ -36,6 +36,7 @@ def parse_match(path: Path):
         by.get("runs"),
         by.get("wickets"),
         pom_id,
+        info.get("event", {}).get("stage"),   # "Final", "Qualifier 1", ...; None in the league
     )
     players = [(pid, name) for name, pid in people.items()]
     return match, players
@@ -66,12 +67,19 @@ def main():
                 cur,
                 "INSERT INTO matches (match_id, season, match_date, city, venue, "
                 "team1, team2, toss_winner, toss_decision, winner, win_by_runs, "
-                "win_by_wickets, player_of_match_id) VALUES %s "
-                "ON CONFLICT (match_id) DO NOTHING",
+                "win_by_wickets, player_of_match_id, stage) VALUES %s "
+                # Existing rows are left alone except stage (added later, 023): re-running
+                # this script backfills it.
+                "ON CONFLICT (match_id) DO UPDATE SET stage = EXCLUDED.stage "
+                "WHERE matches.stage IS DISTINCT FROM EXCLUDED.stage",
                 all_matches,
             )
+            cur.execute("SELECT COUNT(*) FILTER (WHERE stage IS NOT NULL), "
+                        "COUNT(*) FILTER (WHERE stage = 'Final') FROM matches")
+            staged, finals = cur.fetchone()
     conn.close()
-    print(f"Players: {len(all_players)}, matches: {len(all_matches)}")
+    print(f"Players: {len(all_players)}, matches: {len(all_matches)}; "
+          f"matches with a stage: {staged}, finals: {finals}")
 
 
 if __name__ == "__main__":

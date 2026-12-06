@@ -36,6 +36,7 @@ from build_training_set import fetch_rows  # noqa: E402
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
 DAY = date(1999, 1, 7)
+MISS = "zzqxwv"           # an answer that matches no player (logged to match_misses)
 passes = failures = 0
 
 
@@ -118,6 +119,7 @@ def cleanup(cur):
         cur.execute("DELETE FROM practice_sets WHERE user_id = ANY(%s::uuid[])", ([str(i) for i in ids],))
     for t in ("answer_stats", "daily_sets", "attempts", "submissions", "match_misses"):
         cur.execute(f"DELETE FROM {t} WHERE play_date = %s", (DAY,))
+    cur.execute("DELETE FROM match_misses WHERE raw_answer LIKE %s", (MISS + "%",))
     if qids:
         cur.execute("DELETE FROM practice_set_questions WHERE question_id = ANY(%s)", (qids,))
         cur.execute("DELETE FROM questions WHERE question_id = ANY(%s)", (qids,))
@@ -230,6 +232,14 @@ def api_checks(conn, cur):
                 "WHERE u.username = %s AND a.mode <> 'practice'", (user,))
     check("practice attempts are stored with mode practice", cur.fetchone()[0] == 0)
     conn.rollback()
+    s, m = call("POST", "/submit", {**body, "question_id": set1["questions"][4]["question_id"],
+                                    "answer": MISS + "p"}, token)
+    cur.execute("SELECT mode, play_date FROM match_misses WHERE raw_answer = %s", (MISS + "p",))
+    miss = cur.fetchall()
+    check("a practice answer matching no player is logged in match_misses with mode practice",
+          s == 200 and m.get("retry") is True and len(miss) == 1 and miss[0][0] == "practice",
+          f"{s} {miss}")
+    conn.rollback()
     s, st = call("GET", f"/status?username={q}")
     check("/status (today's daily answers) does not list practice answers",
           s == 200 and qid0 not in st.get("answered_question_ids", []), f"{st}")
@@ -310,6 +320,12 @@ def daily_separation(conn, cur, user, token):
           r["status"] == "valid" and row == ("daily", DAY, None)
           and stats_total(cur)[0] == stats0[0] + 1, f"{row}")
     conn.rollback()
+    r = process_submission(conn, index, user, qids[1], MISS + "d", 3000, DAY, False, token=token)
+    cur.execute("SELECT mode, play_date FROM match_misses WHERE raw_answer = %s", (MISS + "d",))
+    miss = cur.fetchall()
+    check("a daily answer matching no player is logged in match_misses with mode daily",
+          r.get("retry") is True and miss == [("daily", DAY)], f"{miss}")
+    conn.rollback()
     try:
         process_submission(conn, index, user, qids[0], "x", 3000, DAY, True, token=token)
         check("a second daily answer to the same question -> 409", False)
@@ -320,6 +336,9 @@ def daily_separation(conn, cur, user, token):
 
 def short_category(conn, cur):
     print("-- short categories")
+    cur.execute("SELECT COUNT(*) FROM questions WHERE status = 'approved' AND category <> 'ipl'")
+    check("before the fixtures: no approved non-IPL questions exist (real T20I count 0)",
+          cur.fetchone()[0] == 0)
     cur.execute("SELECT question_id FROM questions WHERE question_id IN (2, 3, 5)")
     src = [r[0] for r in cur.fetchall()]
     new = []
@@ -444,7 +463,14 @@ def main():
         conn.rollback()
         with conn:
             cleanup(cur)
+        cur.execute("SELECT (SELECT COUNT(*) FROM questions WHERE slug LIKE 'test-practice-%%'), "
+                    "(SELECT COUNT(*) FROM questions WHERE category <> 'ipl'), "
+                    "(SELECT COUNT(*) FROM users WHERE username LIKE 'test\\_prac\\_%%'), "
+                    "(SELECT COUNT(*) FROM match_misses WHERE raw_answer LIKE %s)", (MISS + "%",))
+        left = cur.fetchone()
         conn.close()
+    check("after cleanup: no T20I fixture questions, non-IPL questions, test users or "
+          "test misses remain", left == (0, 0, 0, 0), f"{left}")
     print(f"\n{passes}/{passes + failures} passed. "
           f"{'ALL CHECKS PASSED' if not failures else f'{failures} CHECK(S) FAILED'}"
           " (test rows removed)")

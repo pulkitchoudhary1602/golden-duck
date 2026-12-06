@@ -38,7 +38,8 @@ $files = @(
     "019_tier_overrides.sql",           # schema: player_tier_override, questions.expected_single_share, answer_features.tier_source
     "020_player_tier_override_seed.sql", # reference data: reviewed player overrides (reloaded by the import)
     "021_drop_final_scoring.sql",       # schema: drops submissions.final_points and scored_days (points are final at submit)
-    "022_practice.sql"                  # schema: questions.category, practice_sets, practice_set_questions, mode on submissions/attempts
+    "022_practice.sql",                 # schema: questions.category, practice_sets, practice_set_questions, mode on submissions/attempts
+    "023_match_stage_miss_mode.sql"     # schema: matches.stage (filled by load_matches.py), match_misses.mode
 )
 
 foreach ($f in $files) {

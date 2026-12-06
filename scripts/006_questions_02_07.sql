@@ -27,12 +27,9 @@ INSERT INTO questions (slug, prompt, answer_type, sql_query) VALUES
  'player',
  $q$
  SELECT DISTINCT p.player_id AS answer_key, p.name AS display_name
- FROM (
-     SELECT DISTINCT ON (season) player_of_match_id
-     FROM matches
-     ORDER BY season, match_date DESC, match_id DESC
- ) f
- JOIN players p ON p.player_id = f.player_of_match_id
+ FROM matches m
+ JOIN players p ON p.player_id = m.player_of_match_id
+ WHERE m.stage = 'Final'
  $q$),
 
 ('ipl-8-sixes-innings',

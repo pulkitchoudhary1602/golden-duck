@@ -100,6 +100,7 @@ Run them in this order. `scripts\apply_sql_files.ps1` does exactly this. Every f
 | 20 | `020_player_tier_override_seed.sql` | **reference data** (the 7 reviewed player overrides; the import reloads the table from your local copy) |
 | 21 | `021_drop_final_scoring.sql` | schema: drops `submissions.final_points` and `scored_days` (copies any finalized score into `points` first). Re-running 013 then 021 ends in the same state. |
 | 22 | `022_practice.sql` | schema: `questions.category` (all existing questions backfilled as `ipl`), `practice_sets`, `practice_set_questions`, `mode` and `practice_set_id` on `submissions` and `attempts` (practice rows have no `play_date`) |
+| 23 | `023_match_stage_miss_mode.sql` | schema: `matches.stage` (Cricsheet's "Final", "Qualifier 1", …; locally, re-run `scripts\load_matches.py` to fill it, and it travels with `matches` in the reference data), `match_misses.mode` (daily / practice) |
 
 Files 016-020 are new with answer tiers. On an existing database (your local one) run `apply_sql_files.ps1`, then `assign_tiers.py` (below) before exporting.
 
@@ -190,7 +191,7 @@ Replace `<url>` with the service URL, e.g. `https://golden-duck-api.onrender.com
 - **Code:**
   - On the `golden-duck-api` page, open **Events**, pick the last good deploy and choose **Rollback**.
   - Or revert the commit and push.
-- **Schema:** files 001–020 and 022 only add tables or columns. **021 drops** `submissions.final_points` and `scored_days`, and 022 makes `play_date` nullable on `submissions` and `attempts`. Roll back code only and leave the schema alone, with these limits:
+- **Schema:** files 001–020, 022 and 023 only add tables or columns. **021 drops** `submissions.final_points` and `scored_days`, and 022 makes `play_date` nullable on `submissions` and `attempts`. Roll back code only and leave the schema alone, with these limits:
   - Code from before 021 (it reads `final_points` / `scored_days`) fails on this schema. To run it, re-apply `013_final_scoring.sql` first: it re-creates both, empty, and older code treats an empty `final_points` as "not finalized yet".
   - Code from before 022 still works: its daily writes get `mode = 'daily'` by default, and it never sees practice rows because they have no `play_date`.
   - Don't drop columns to "undo" a file.

@@ -26,6 +26,27 @@ MAX_TOPN = 2
 FLAT_THRESHOLD = 0.85
 MAX_FLAT = 1
 
+# Categories (questions.category: ipl, t20i, odi, test, cross): the daily set mixes
+# them, at most MAX_PER_CATEGORY from one, relaxed only in the last pass like the
+# caps above. When the approved categories cannot fill a day at that cap (one
+# category, as today, or a category with very few questions) the cap is raised just
+# enough to fill it (category_cap): otherwise the last pass would fill the rest with
+# every rule relaxed. So with IPL alone it changes nothing.
+# Practice mode's 'all' uses MAX_PER_CATEGORY as is.
+MAX_PER_CATEGORY = 3
+
+
+def category_cap(categories) -> int:
+    """Smallest cap >= MAX_PER_CATEGORY with which these candidates' categories can
+    fill DAY_SIZE questions (DAY_SIZE at most)."""
+    counts = {}
+    for c in categories:
+        counts[c] = counts.get(c, 0) + 1
+    cap = MAX_PER_CATEGORY
+    while cap < DAY_SIZE and sum(min(n, cap) for n in counts.values()) < DAY_SIZE:
+        cap += 1
+    return cap
+
 
 def _is_flat(c):
     return c["flat"] is not None and c["flat"] > FLAT_THRESHOLD
@@ -66,13 +87,14 @@ def ensure_day(conn, play_date: date) -> int:
                 "SELECT q.question_id, q.slug, q.template, q.params, q.difficulty, "
                 "  q.expected_single_share, "
                 "  (SELECT MAX(ds.play_date) FROM daily_sets ds "
-                "   WHERE ds.question_id = q.question_id AND ds.play_date < %s) "
+                "   WHERE ds.question_id = q.question_id AND ds.play_date < %s), "
+                "  q.category "
                 "FROM questions q WHERE q.status = 'approved' AND q.is_active",
                 (play_date,),
             )
             cands = [
                 dict(qid=r[0], key=r[2] or r[1], tpl=r[2], topic=_topic(r[3]),
-                     diff=r[4] or "medium", flat=r[5], last=r[6])
+                     diff=r[4] or "medium", flat=r[5], last=r[6], cat=r[7] or "ipl")
                 for r in cur.fetchall()
             ]
             if not cands:
@@ -87,8 +109,11 @@ def ensure_day(conn, play_date: date) -> int:
 
             chosen = []
 
+            cat_cap = category_cap(c["cat"] for c in cands)
+
             def narrow_ok(c):
-                return caps_ok(c, chosen)
+                return caps_ok(c, chosen) and \
+                    sum(1 for x in chosen if x["cat"] == c["cat"]) < cat_cap
 
             def distinct(c):
                 if any(c["key"] == x["key"] for x in chosen):
@@ -98,9 +123,10 @@ def ensure_day(conn, play_date: date) -> int:
             def diff_ok(c):
                 return sum(1 for x in chosen if x["diff"] == c["diff"]) < MAX_PER_DIFFICULTY
 
-            # passes: (cooldown, distinct template/topic, difficulty cap, narrow/top-N/flat caps).
+            # passes: (cooldown, distinct template/topic, difficulty cap,
+            #          narrow/top-N/flat/category caps).
             # Relaxed in this order: difficulty cap, then topic variety, then cooldown,
-            # and the narrow/top-N/flat caps only as a last resort.
+            # and the narrow/top-N/flat/category caps only as a last resort.
             for need_cool, need_distinct, need_diff, need_narrow in (
                 (True, True, True, True),
                 (True, True, False, True),

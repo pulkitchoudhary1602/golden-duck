@@ -109,11 +109,11 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
                 if status != "valid":
                     if status in ("unmatched", "ambiguous"):
                         # Alias-review log only (no user, no scoring); practice misses
-                        # are logged under the day they happened.
+                        # are logged under the day they happened, with mode practice.
                         cur.execute(
-                            "INSERT INTO match_misses (play_date, question_id, raw_answer, status) "
-                            "VALUES (%s, %s, %s, %s)",
-                            (play_date or today(), question_id, raw_answer[:200], status),
+                            "INSERT INTO match_misses (play_date, question_id, raw_answer, "
+                            "status, mode) VALUES (%s, %s, %s, %s, %s)",
+                            (play_date or today(), question_id, raw_answer[:200], status, mode),
                         )
                     else:
                         cur.execute(

@@ -84,8 +84,10 @@ def main():
         cur.execute("SELECT DISTINCT play_date, question_id FROM submissions "
                     "WHERE user_id = ANY(%s::uuid[]) AND is_valid AND mode = 'daily'", (ids,))
         affected = cur.fetchall()
-    cur.execute("SELECT COUNT(*) FROM match_misses")
-    misses = cur.fetchone()[0]
+    cur.execute("SELECT COUNT(*), COUNT(*) FILTER (WHERE mode = 'daily'), "
+                "COUNT(*) FILTER (WHERE mode = 'practice') FROM match_misses")
+    total_misses, daily_misses, practice_misses = cur.fetchone()
+    misses = f"{total_misses} (daily {daily_misses}, practice {practice_misses})"
     print(f"\nTotals: {sum(p[2] for p in picked)} submissions, {sum(p[3] for p in picked)} attempts, "
           f"{len(picked)} users")
     print(f"answer_stats: rebuild {len(affected)} (day, question) pair(s) from remaining submissions")
