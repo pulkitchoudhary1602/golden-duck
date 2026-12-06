@@ -3,7 +3,7 @@ from datetime import date
 from psycopg2.extras import RealDictCursor
 
 from app.matcher import PlayerIndex, check_answer
-from app.scoring import rarity_points
+from app.scoring import rarity_points, run_tier
 
 TIMER_MS = 25_000
 GRACE_MS = 2_000
@@ -26,7 +26,8 @@ def get_or_create_user(cur, username: str):
 
 
 def process_submission(conn, index: PlayerIndex, username: str, question_id: int,
-                       raw_answer: str, elapsed_ms: int, play_date: date):
+                       raw_answer: str, elapsed_ms: int, play_date: date,
+                       final: bool = False):
     with conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
@@ -39,8 +40,7 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
             cur.execute(
                 "SELECT answer_type FROM questions WHERE question_id = %s", (question_id,)
             )
-            answer_type = cur.fetchone()["answer_type"]
-            if answer_type != "player":
+            if cur.fetchone()["answer_type"] != "player":
                 raise SubmitError(400, "Only player questions are supported so far")
 
             cur.execute(
@@ -59,17 +59,48 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
             if cur.fetchone() is not None:
                 raise SubmitError(409, "You already answered this question")
 
-            timed_out = elapsed_ms > TIMER_MS + GRACE_MS
-            if timed_out:
-                result = None
-                status, method, score, key, name = "timeout", "unmatched", None, None, None
-            else:
+            # The player can keep trying until the timer ends (or the client sends final).
+            can_retry = (not final) and elapsed_ms < TIMER_MS
+            status, method, score, key, name = "timeout", "unmatched", None, None, None
+
+            if elapsed_ms <= TIMER_MS + GRACE_MS:
                 result = check_answer(index, valid_keys, raw_answer)
                 status, method, score = result.status, result.method, result.score
                 key, name = result.key, result.name
 
+                # Typo or nickname: work out who they meant and count it in one step.
+                if status == "unmatched":
+                    guess = index.correct(raw_answer)
+                    if guess:
+                        key, score = guess
+                        name = index.display[key]
+                        method = "autocorrect"
+                        status = "valid" if key in valid_keys else "wrong"
+
+                # Anything that is not a valid answer: log it and let them try again.
+                if status != "valid":
+                    if status in ("unmatched", "ambiguous"):
+                        cur.execute(
+                            "INSERT INTO match_misses (play_date, question_id, raw_answer, status) "
+                            "VALUES (%s, %s, %s, %s)",
+                            (play_date, question_id, raw_answer[:200], status),
+                        )
+                    else:
+                        cur.execute(
+                            "INSERT INTO attempts (user_id, play_date, question_id, "
+                            "raw_answer, matched_key, status) "
+                            "VALUES (%s, %s, %s, %s, %s, 'wrong')",
+                            (user_id, play_date, question_id, raw_answer[:200], key),
+                        )
+                    if can_retry:
+                        return {"status": "wrong", "retry": True, "counted_as": name,
+                                "match_method": method, "points": 0}
+
+            # ---- final answer from here on ----
             is_valid = status == "valid"
             points = 0
+
+            outcome = {"runs": 0, "share": None, "provisional": False}
 
             if is_valid:
                 cur.execute(
@@ -88,6 +119,7 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
                 )
                 total_valid = cur.fetchone()["total"]
                 points = rarity_points(answer_count, total_valid)
+                outcome = run_tier(answer_count, total_valid)
 
             cur.execute(
                 "INSERT INTO submissions (user_id, play_date, question_id, raw_answer, "
@@ -100,7 +132,9 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
 
     return {
         "status": status,
+        "retry": False,
         "counted_as": name,
         "match_method": method,
         "points": points,
+        "outcome": outcome,
     }

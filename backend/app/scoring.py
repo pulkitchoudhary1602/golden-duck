@@ -14,3 +14,18 @@ def rarity_points(answer_count: int, total_valid: int) -> int:
         return PROVISIONAL_POINTS
     share = min(answer_count / total_valid, 1.0)
     return round(MIN_POINTS + (MAX_POINTS - MIN_POINTS) * (1 - share) ** 2)
+
+def run_tier(answer_count: int, total_valid: int) -> dict:
+    """Map rarity to a shot. Used only by the animation, never for points."""
+    if total_valid < MIN_SAMPLE or answer_count <= 0:
+        return {"runs": 2, "share": None, "provisional": True}
+    share = answer_count / total_valid
+    if share >= 0.70:
+        runs = 1
+    elif share >= 0.40:
+        runs = 2
+    elif share >= 0.10:
+        runs = 4
+    else:
+        runs = 6
+    return {"runs": runs, "share": round(share, 4), "provisional": False}
