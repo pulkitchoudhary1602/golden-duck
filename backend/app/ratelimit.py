@@ -16,7 +16,7 @@ SUBMIT_LIMITS = (
     ("user", 10, 2),     # burst per username
     ("user", 60, 60),    # sustained per username (a frantic 25 s question is ~30)
     ("ip", 20, 2),       # burst per IP (several players can share one IP)
-    ("ip", 120, 60),     # sustained per IP
+    ("ip", 300, 60),     # sustained per IP
 )
 REDIS_TIMEOUT = 0.25     # seconds; keep a slow Redis from slowing submits
 BACKOFF = 10             # after a Redis error, skip rate limiting for this long
