@@ -182,7 +182,7 @@ Replace `<url>` with the service URL, e.g. `https://golden-duck-api.onrender.com
 3. **Today's set:** `(Invoke-RestMethod <url>/daily).questions.Count` should be 7.
 4. **One test play:**
    1. Open `<url>` and play all 7 questions under the name `test_golive`.
-   2. Each correct answer shows its tier and points (e.g. "Boundary, +75"), and the results table shows the same; there is no "Provisional" line any more.
+   2. Each correct answer shows its tier and points (e.g. "Boundary, +80"), and the results table shows the same; there is no "Provisional" line any more.
    3. Optionally run the API tests against production: `backend\.venv\Scripts\python.exe scripts\try_auth.py <url>`. Expect 30/30. (`try_practice.py` needs direct database access and writes temporary questions: run it locally only.)
    4. Choose **Practice → IPL**, answer one question, and check the results card shows "Practice: IPL" with no percentile.
 5. **Rate limit behind the proxy:** `backend\.venv\Scripts\python.exe scripts\try_proxy_ip.py <url>`
@@ -297,7 +297,7 @@ The app reads its database only from `DATABASE_URL`. Any **Postgres 16** works (
 
 ## Answer tiers: how they are built and changed
 
-Points come from the answer's tier, fixed at submit: Single 25, Double 50, Boundary 75, Maximum 100 (labels in `backend\app\tiers.py`, `TIER_LABELS`). Production only reads the tables; all tier work happens locally, then travels with the reference data.
+Points come from the answer's tier, fixed at submit: Single 40, Double 60, Boundary 80, Maximum 100, so a day of 7 scores 280 to 700 when every answer is valid (points in `backend\app\scoring.py`, `TIER_POINTS`; labels in `backend\app\tiers.py`, `TIER_LABELS`). Production only reads the tables; all tier work happens locally, then travels with the reference data.
 
 - **Effective tier**, first that applies: `question_answers.tier_override` (one answer to one question, `scripts\set_tier.py`), then `player_tier_override` for the question's axis (`scripts\set_player_tier.py`), then the ranked tier in `player_tiers`.
 - **Ranked tier:** players ranked per axis (batting, bowling, overall) by recency-weighted activity (`player_activity` + `player_season_activity`, last 3 completed seasons), cut at `TIER_CUTS`.

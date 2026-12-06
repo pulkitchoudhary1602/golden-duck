@@ -12,9 +12,9 @@ from app.scoring import TIER_POINTS, TIER_RUNS, outcome_for, points_for  # noqa:
 from app.tiers import TIER_LABELS, TIERS  # noqa: E402
 
 CASES = [   # tier, points, runs, label
-    ("common", 25, 1, "Single"),
-    ("uncommon", 50, 2, "Double"),
-    ("rare", 75, 4, "Boundary"),
+    ("common", 40, 1, "Single"),
+    ("uncommon", 60, 2, "Double"),
+    ("rare", 80, 4, "Boundary"),
     ("legendary", 100, 6, "Maximum"),
     (None, 0, 0, None),             # invalid answer or timeout
 ]
@@ -37,6 +37,8 @@ for tier, pts, runs, lab in CASES:
 check("every tier has points, runs and a label",
       set(TIER_POINTS) == set(TIER_RUNS) == set(TIER_LABELS) == set(TIERS))
 check("points rise with the tier", [TIER_POINTS[t] for t in TIERS] == sorted(TIER_POINTS.values()))
+check("a perfect day of 7 Maximums is 700, of 7 Singles 280",
+      7 * points_for("legendary") == 700 and 7 * points_for("common") == 280)
 o = outcome_for("rare")
 check("outcome keeps the old keys (runs, share, provisional) for older clients",
       {"runs", "share", "provisional", "tier", "tier_label"} <= set(o)

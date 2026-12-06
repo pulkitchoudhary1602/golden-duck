@@ -7,7 +7,7 @@ reads it.
 """
 from app.tiers import label
 
-TIER_POINTS = {"common": 25, "uncommon": 50, "rare": 75, "legendary": 100}
+TIER_POINTS = {"common": 40, "uncommon": 60, "rare": 80, "legendary": 100}
 TIER_RUNS = {"common": 1, "uncommon": 2, "rare": 4, "legendary": 6}   # animation only
 
 

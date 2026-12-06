@@ -1652,7 +1652,7 @@ async function showDone(note) {
     "<tr><th>Question</th><th>Your answer</th><th class='num'>Points</th></tr>" +
     r.answers.map(a => {
       const final = a.counted_as || a.your_answer || "No answer";
-      // Tier label next to the points, e.g. "Boundary, +75" (older rows have no tier).
+      // Tier label next to the points, e.g. "Boundary, +80" (older rows have no tier).
       const pts = a.is_valid && a.tier_label ? `${esc(a.tier_label)}, +${a.points}` : `${a.points}`;
       const mark = !a.answered ? "" : a.is_valid
         ? `<span class="ok">✓</span> ` : `<span class="bad">✗</span> `;

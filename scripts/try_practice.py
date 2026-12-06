@@ -206,7 +206,7 @@ def api_checks(conn, cur):
             "final": False, "mode": "practice", "practice_set_id": sid}
     s, r = call("POST", "/submit", body, token)
     check("practice answer: same response shape (status, points, outcome with tier_label)",
-          s == 200 and r.get("status") == "valid" and r.get("points") in (25, 50, 75, 100)
+          s == 200 and r.get("status") == "valid" and r.get("points") in (40, 60, 80, 100)
           and {"runs", "tier", "tier_label"} <= set(r.get("outcome", {})), f"{s} {r}")
     s, r2 = call("POST", "/submit", body, token)
     check("answering the same practice question twice -> 409", s == 409, f"{s}")
@@ -274,7 +274,7 @@ def daily_separation(conn, cur, user, token):
         for qid in qids:
             cur.execute("INSERT INTO submissions (user_id, play_date, question_id, raw_answer, "
                         "match_method, is_valid, points) VALUES (%s, %s, %s, 'x', 'alias', true, %s)",
-                        (uid, DAY, qid, 25 * (i + 1)))
+                        (uid, DAY, qid, (40, 60, 80)[i]))     # Single / Double / Boundary
     conn.commit()
     q0 = urllib.parse.quote(names[0])
     s, b = call("GET", f"/result?username={q0}&play_date={DAY}")      # claims, returns token
@@ -406,7 +406,7 @@ def training_checks(conn, cur, qids):
         cur.execute(
             "INSERT INTO submissions (user_id, play_date, question_id, raw_answer, matched_key, "
             "match_method, is_valid, points, mode, practice_set_id, created_at) "
-            "VALUES (%s, %s, %s, 'x', %s, 'alias', %s, 50, %s, %s, now() + %s * interval '1 minute')",
+            "VALUES (%s, %s, %s, 'x', %s, 'alias', %s, 60, %s, %s, now() + %s * interval '1 minute')",
             (u, DAY if mode == "daily" else None, q, key, key is not None,
              mode, sets[u] if mode == "practice" else None, minutes))
     sub(users[0], "daily", k1, 0)       # first: daily k1; later practice k2 ignored

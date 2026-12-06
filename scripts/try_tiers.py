@@ -224,8 +224,8 @@ def db_checks(conn, cur):
     a = play("test_tier_a", q1, "MS Dhoni")
     b = play("test_tier_b", q1, "Dhoni")
     want = points_for("rare")
-    check("scoring ignores answer_stats (Dhoni scores the Boundary 75 despite 999999 counts)",
-          a["points"] == want, f"{a['points']}")
+    check(f"scoring ignores answer_stats (Dhoni scores the Boundary {want} despite 999999 counts)",
+          a["points"] == want == 80, f"{a['points']}")
     check("two players giving the same answer get identical points and tier",
           (a["points"], a["outcome"]) == (b["points"], b["outcome"]), f"{a} / {b}")
     with conn:
@@ -249,7 +249,8 @@ def db_checks(conn, cur):
     check("valid answer: status valid, retry false, counted_as set",
           a["status"] == "valid" and a["retry"] is False and a["counted_as"], f"{a}")
     k = play("test_tier_a", q2, "Kohli")
-    check("Kohli on the bowling question scores 75 or 100, not 25",
+    check(f"Kohli on the bowling question scores {TIER_POINTS['rare']} or "
+          f"{TIER_POINTS['legendary']}, not {TIER_POINTS['common']}",
           k["points"] in (TIER_POINTS["rare"], TIER_POINTS["legendary"]), f"{k['points']}")
     w = play("test_tier_d", q1, "Rohit Sharma")
     check("wrong final answer: 0 points, runs 0, tier and tier_label None",
