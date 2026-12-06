@@ -36,7 +36,9 @@ $files = @(
     "017_answer_tiers.sql",             # schema: player_tiers, questions.axis, tier_override, answer_features, submissions.tier
     "018_season_activity.sql",          # schema: player_season_activity (filled locally), activity_recent columns
     "019_tier_overrides.sql",           # schema: player_tier_override, questions.expected_single_share, answer_features.tier_source
-    "020_player_tier_override_seed.sql" # reference data: reviewed player overrides (reloaded by the import)
+    "020_player_tier_override_seed.sql", # reference data: reviewed player overrides (reloaded by the import)
+    "021_drop_final_scoring.sql",       # schema: drops submissions.final_points and scored_days (points are final at submit)
+    "022_practice.sql"                  # schema: questions.category, practice_sets, practice_set_questions, mode on submissions/attempts
 )
 
 foreach ($f in $files) {

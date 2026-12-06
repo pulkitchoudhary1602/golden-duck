@@ -41,10 +41,10 @@ The container runs:
 uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips='*'
 ```
 
-- **One worker on purpose.** The scheduler (daily question rollout, and the end-of-day finalize at 00:30 IST) runs inside the API process.
+- **One worker on purpose.** The scheduler (the daily question rollout) runs inside the API process. There is no end-of-day job any more: points are final at submit, and a day counts as final once it closes (00:10 IST next day).
 - **Several instances are still safe.**
-  - The rollout and the finalize each take a Postgres advisory lock per day, then check whether the work is already done.
-  - This was tested by starting three containers at once on one database. Exactly one built each day's set and finalized the past day; the other two did nothing.
+  - The rollout takes a Postgres advisory lock per day, then checks whether the day's set already exists.
+  - This was tested by starting three containers at once on one database. Exactly one built each day's set; the other two did nothing.
 - **Proxy headers:** `--proxy-headers` makes the per-IP rate limit see the player's IP instead of Render's proxy. It can be fooled by a faked header until the fix in "TODO after first deploy" below is in.
 
 ---
@@ -59,7 +59,7 @@ uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --f
 
 `questions` carries `axis` and `expected_single_share`, and `question_answers` carries `tier_override`, so those travel with them.
 
-It never dumps `users`, `submissions`, `attempts`, `match_misses`, `answer_stats`, `daily_sets` or `scored_days`.
+It never dumps player data: `users`, `submissions`, `attempts`, `match_misses`, `answer_stats`, `daily_sets`, `practice_sets` or `practice_set_questions`. `questions.category` (practice mode) travels with `questions`.
 
 `deliveries` is left out by default. The API used `deliveries` for one thing only: each player's activity count, which breaks ties between players who share a surname. File 015 precomputes those counts into `player_activity`. The matcher reads them from there when `deliveries` is empty, and counts from `deliveries` when it is loaded (your local machine, unchanged). Both paths gave identical counts and identical match results in testing.
 
@@ -98,6 +98,8 @@ Run them in this order. `scripts\apply_sql_files.ps1` does exactly this. Every f
 | 18 | `018_season_activity.sql` | schema: `player_season_activity`, `activity_recent` columns (refreshed from `deliveries` locally only) |
 | 19 | `019_tier_overrides.sql` | schema: `player_tier_override`, `questions.expected_single_share`, `answer_features.tier_source` |
 | 20 | `020_player_tier_override_seed.sql` | **reference data** (the 7 reviewed player overrides; the import reloads the table from your local copy) |
+| 21 | `021_drop_final_scoring.sql` | schema: drops `submissions.final_points` and `scored_days` (copies any finalized score into `points` first). Re-running 013 then 021 ends in the same state. |
+| 22 | `022_practice.sql` | schema: `questions.category` (all existing questions backfilled as `ipl`), `practice_sets`, `practice_set_questions`, `mode` and `practice_set_id` on `submissions` and `attempts` (practice rows have no `play_date`) |
 
 Files 016-020 are new with answer tiers. On an existing database (your local one) run `apply_sql_files.ps1`, then `assign_tiers.py` (below) before exporting.
 
@@ -129,7 +131,7 @@ $env:PROD_DB = "<External Database URL>"
 powershell -ExecutionPolicy Bypass -File scripts\apply_sql_files.ps1 -DatabaseUrl $env:PROD_DB
 powershell -ExecutionPolicy Bypass -File scripts\import_reference_data.ps1 -DatabaseUrl $env:PROD_DB
 ```
-The import runs as a single transaction. It refuses if the database already has users or submissions, so it can't wipe a live game. When it finishes it prints row counts: about 964 players, 1740 aliases, 352 approved questions, 804 activity rows, 3337 season activity rows, 2892 player_tiers, 7 player overrides, 6474 answer_features and 0 `questions_without_axis`.
+The import runs as a single transaction. It refuses if the database already has users or submissions, so it can't wipe a live game. When it finishes it prints row counts: about 964 players, 1740 aliases, 352 approved questions, 804 activity rows, 3337 season activity rows, 2892 player_tiers, 7 player overrides, 6475 answer_features and 0 `questions_without_axis`.
 
 **5. Back in Render:** open `golden-duck-api` and choose **Manual Deploy → Deploy latest commit**, or **Restart**. The API loads players and aliases once at startup, so it must start *after* the import.
 
@@ -146,12 +148,10 @@ On the free plan the service sleeps after a stretch without traffic. The next re
 **Then the app's own startup runs:**
 1. It loads the player and alias index (0.06 s locally from `player_activity`).
 2. It builds today's and tomorrow's question sets if they're missing.
-3. It finalizes any closed day that isn't finalized yet.
 
 Measured locally, from start to a healthy `/health` takes about 3 s, in the container and from the venv alike; most of that is Python imports. On Render, with a shared CPU and the database over the network, expect a few seconds more.
 
 **Scheduled jobs don't run while asleep, and nothing is lost:**
-- **Missed 00:30 finalize:** startup catches up, and so does the first `/result` request for a closed day.
 - **Missed rollout:** startup builds the sets, and `/daily` builds today's set if it's still missing.
 - **Rate-limit counters** live in Redis, so they survive sleep.
 
@@ -172,20 +172,14 @@ Replace `<url>` with the service URL, e.g. `https://golden-duck-api.onrender.com
 4. **One test play:**
    1. Open `<url>` and play all 7 questions under the name `test_golive`.
    2. Each correct answer shows its tier and points (e.g. "Boundary, +75"), and the results table shows the same; there is no "Provisional" line any more.
-   3. Optionally run the API tests against production: `backend\.venv\Scripts\python.exe scripts\try_auth.py <url>`. Expect 30/30.
+   3. Optionally run the API tests against production: `backend\.venv\Scripts\python.exe scripts\try_auth.py <url>`. Expect 30/30. (`try_practice.py` needs direct database access and writes temporary questions: run it locally only.)
+   4. Choose **Practice → IPL**, answer one question, and check the results card shows "Practice: IPL" with no percentile.
 5. **Rate limit behind the proxy:** `backend\.venv\Scripts\python.exe scripts\try_proxy_ip.py <url>`
    - Round 1 must PASS (some 429s).
    - Round 2 shows WARN until the fix in "TODO after first deploy" is in.
-6. **Finalize job:** after 00:30 IST the next day, check either of these:
-   - the Render logs show `[finalize] {... 'status': 'finalized' ...}`
-   - running the command below prints `nothing to finalize`
-   ```powershell
-   $env:DATABASE_URL = $env:PROD_DB
-   backend\.venv\Scripts\python.exe scripts\finalize_day.py
-   ```
-   Points no longer change at finalize (they are final at submit); finalize only records the day in `scored_days`.
-7. **Remove test players:**
-   1. Point the cleanup script at production; it's a dry run first. With `$env:DATABASE_URL = $env:PROD_DB` still set: `backend\.venv\Scripts\python.exe scripts\clean_test_data.py`
+6. **Day closing:** after 00:10 IST the next day, open the game again: the results card shows "Yesterday's final: N pts". Nothing runs at night; a day is final once it closes.
+7. **Remove test players** (daily and practice answers, and their practice sets):
+   1. Point the cleanup script at production; it's a dry run first: `$env:DATABASE_URL = $env:PROD_DB`, then `backend\.venv\Scripts\python.exe scripts\clean_test_data.py`
    2. Check the list, then run the same command with `--yes`.
    3. Afterwards: `Remove-Item Env:DATABASE_URL`, so local scripts point at your local database again.
 
@@ -196,8 +190,11 @@ Replace `<url>` with the service URL, e.g. `https://golden-duck-api.onrender.com
 - **Code:**
   - On the `golden-duck-api` page, open **Events**, pick the last good deploy and choose **Rollback**.
   - Or revert the commit and push.
-- **Schema:** every numbered file only adds tables or columns, and never drops or rewrites anything. Older code runs fine on the newer schema, so roll back code only and leave the schema alone. Don't drop columns to "undo" a file.
-- **Answer tiers:** rolling the code back to before answer tiers brings back rarity scoring, whose finalize job rescores closed days from `answer_stats`. Days played under tiers would then get rarity points in `final_points`. If you must roll back past tiers, do it before the 00:30 IST finalize run, or accept the rescoring.
+- **Schema:** files 001–020 and 022 only add tables or columns. **021 drops** `submissions.final_points` and `scored_days`, and 022 makes `play_date` nullable on `submissions` and `attempts`. Roll back code only and leave the schema alone, with these limits:
+  - Code from before 021 (it reads `final_points` / `scored_days`) fails on this schema. To run it, re-apply `013_final_scoring.sql` first: it re-creates both, empty, and older code treats an empty `final_points` as "not finalized yet".
+  - Code from before 022 still works: its daily writes get `mode = 'daily'` by default, and it never sees practice rows because they have no `play_date`.
+  - Don't drop columns to "undo" a file.
+- **Answer tiers:** code from before answer tiers is also from before 021, so see above; its finalize job would also rescore closed days from `answer_stats`.
 - **Before risky changes:** take a backup. The free database has none.
   ```powershell
   docker exec goldenduck-db pg_dump $env:PROD_DB -Fc -f /tmp/prod.dump
@@ -252,7 +249,7 @@ Locally, `try_proxy_ip.py` showed that 40 requests with faked headers all got th
 
 ## Keeping a free web service awake
 
-A free Render web service sleeps after about 15 minutes without traffic, and the next visitor waits for it to wake. While it sleeps, the 00:30 finalize and the rollout jobs wait too; they catch up on wake.
+A free Render web service sleeps after about 15 minutes without traffic, and the next visitor waits for it to wake. While it sleeps, the rollout job waits too; it catches up on wake.
 
 To keep it awake, ping `/health` from a free uptime monitor, such as UptimeRobot, cron-job.org or Better Stack:
 - **URL:** `<url>/health`, method GET

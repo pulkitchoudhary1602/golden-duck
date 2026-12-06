@@ -30,7 +30,6 @@ INSERT INTO questions (slug, prompt, answer_type, sql_query) VALUES
  FROM (
      SELECT DISTINCT ON (season) player_of_match_id
      FROM matches
-     WHERE season <> '2026'
      ORDER BY season, match_date DESC, match_id DESC
  ) f
  JOIN players p ON p.player_id = f.player_of_match_id

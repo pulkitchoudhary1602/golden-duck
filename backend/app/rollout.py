@@ -31,6 +31,18 @@ def _is_flat(c):
     return c["flat"] is not None and c["flat"] > FLAT_THRESHOLD
 
 
+def caps_ok(c, chosen) -> bool:
+    """The narrow / top-N / flat caps for adding candidate c to a set (daily sets and
+    practice sets). c and chosen items need "tpl" and "flat"."""
+    if c["tpl"] in NARROW and sum(1 for x in chosen if x["tpl"] in NARROW) >= MAX_NARROW:
+        return False
+    if c["tpl"] in TOPN and sum(1 for x in chosen if x["tpl"] in TOPN) >= MAX_TOPN:
+        return False
+    if _is_flat(c) and sum(1 for x in chosen if _is_flat(x)) >= MAX_FLAT:
+        return False
+    return True
+
+
 def _topic(params):
     if not params:
         return None
@@ -76,15 +88,7 @@ def ensure_day(conn, play_date: date) -> int:
             chosen = []
 
             def narrow_ok(c):
-                if c["tpl"] in NARROW and \
-                        sum(1 for x in chosen if x["tpl"] in NARROW) >= MAX_NARROW:
-                    return False
-                if c["tpl"] in TOPN and \
-                        sum(1 for x in chosen if x["tpl"] in TOPN) >= MAX_TOPN:
-                    return False
-                if _is_flat(c) and sum(1 for x in chosen if _is_flat(x)) >= MAX_FLAT:
-                    return False
-                return True
+                return caps_ok(c, chosen)
 
             def distinct(c):
                 if any(c["key"] == x["key"] for x in chosen):

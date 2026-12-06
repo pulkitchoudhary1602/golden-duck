@@ -261,13 +261,13 @@ def db_checks(conn, cur):
     r = play("test_tier_f", q1, "Rohit Sharma", final=False)
     check("wrong answer with time left: retry, no outcome", r["retry"] is True
           and r["points"] == 0 and "outcome" not in r, f"{r}")
-    cur.execute("SELECT u.username, s.points, s.final_points, s.tier, s.tier_version "
+    cur.execute("SELECT u.username, s.points, s.points, s.tier, s.tier_version "
                 "FROM submissions s JOIN users u USING (user_id) WHERE s.play_date = %s", (DAY,))
     subs = {r[0]: r[1:] for r in cur.fetchall()}
-    cur.execute("SELECT s.points, s.final_points, s.tier, s.tier_version FROM submissions s "
+    cur.execute("SELECT s.points, s.points, s.tier, s.tier_version FROM submissions s "
                 "JOIN users u USING (user_id) WHERE s.play_date = %s AND u.username = "
                 "'test_tier_b'", (DAY,))
-    check("submission stores points = final_points, tier and tier_version",
+    check("submission stores the final points, tier and tier_version",
           cur.fetchone() == (want, want, "rare", TIER_VERSION))
     check("invalid and timed-out submissions store no tier",
           subs["test_tier_d"] == (0, 0, None, None) and subs["test_tier_e"] == (0, 0, None, None),

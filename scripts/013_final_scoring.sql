@@ -1,3 +1,4 @@
+-- Superseded: 021_drop_final_scoring.sql drops both again (points are final at submit).
 -- End-of-day rescoring.
 -- submissions.points stays the provisional score shown at submit time (never overwritten);
 -- final_points is filled in once the day is finalized (NULL until then).

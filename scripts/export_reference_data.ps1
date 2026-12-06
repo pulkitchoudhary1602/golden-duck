@@ -10,8 +10,8 @@ Usage (repo root, Windows PowerShell):
 Exported: players, aliases, matches, team_names, questions, question_answers,
 player_activity, player_season_activity, player_tiers, player_tier_override,
 answer_features (and deliveries only with -IncludeDeliveries).
-Never exported: users, submissions, attempts, match_misses, answer_stats,
-daily_sets, scored_days.
+Never exported (player data): users, submissions, attempts, match_misses,
+answer_stats, daily_sets, practice_sets, practice_set_questions.
 
 Notes
 - Data only (no CREATE TABLE): production gets its schema from the numbered SQL files.

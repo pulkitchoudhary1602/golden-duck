@@ -3,6 +3,7 @@ from datetime import date
 from psycopg2.extras import RealDictCursor
 
 from app.auth import authorize
+from app.clock import today
 from app.matcher import PlayerIndex, check_answer
 from app.scoring import outcome_for, points_for
 from app.tiers import TIER_VERSION, effective_tier
@@ -23,16 +24,36 @@ def _token(new_token):
 
 
 def process_submission(conn, index: PlayerIndex, username: str, question_id: int,
-                       raw_answer: str, elapsed_ms: int, play_date: date,
-                       final: bool = False, token: str | None = None):
+                       raw_answer: str, elapsed_ms: int, play_date: date | None,
+                       final: bool = False, token: str | None = None,
+                       mode: str = "daily", practice_set_id: int | None = None):
+    """One answer. mode 'daily': play_date is the day's set. mode 'practice':
+    practice_set_id is the player's practice set; play_date is ignored and stored as
+    NULL, and answer_stats is not touched. Matching, timer and scoring are identical."""
+    practice = mode == "practice"
+    if practice:
+        play_date = None
+    elif mode != "daily":
+        raise SubmitError(400, "Unknown mode")
     with conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(
-                "SELECT 1 FROM daily_sets WHERE play_date = %s AND question_id = %s",
-                (play_date, question_id),
-            )
-            if cur.fetchone() is None:
-                raise SubmitError(404, "That question is not in today's set")
+            if practice:
+                cur.execute(
+                    "SELECT ps.user_id FROM practice_set_questions psq "
+                    "JOIN practice_sets ps USING (practice_set_id) "
+                    "WHERE psq.practice_set_id = %s AND psq.question_id = %s",
+                    (practice_set_id, question_id),
+                )
+                owner = cur.fetchone()
+                if owner is None:
+                    raise SubmitError(404, "That question is not in this practice set")
+            else:
+                cur.execute(
+                    "SELECT 1 FROM daily_sets WHERE play_date = %s AND question_id = %s",
+                    (play_date, question_id),
+                )
+                if cur.fetchone() is None:
+                    raise SubmitError(404, "That question is not in today's set")
 
             cur.execute(
                 "SELECT answer_type FROM questions WHERE question_id = %s", (question_id,)
@@ -49,11 +70,20 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
             # Creates the user if new; claims or checks the name's token (401/403).
             user_id, new_token = authorize(cur, username, token, create=True)
 
-            cur.execute(
-                "SELECT 1 FROM submissions "
-                "WHERE user_id = %s AND play_date = %s AND question_id = %s",
-                (user_id, play_date, question_id),
-            )
+            if practice:
+                if str(owner["user_id"]) != str(user_id):     # someone else's set
+                    raise SubmitError(404, "That question is not in this practice set")
+                cur.execute(
+                    "SELECT 1 FROM submissions WHERE mode = 'practice' AND user_id = %s "
+                    "AND practice_set_id = %s AND question_id = %s",
+                    (user_id, practice_set_id, question_id),
+                )
+            else:
+                cur.execute(
+                    "SELECT 1 FROM submissions WHERE mode = 'daily' "
+                    "AND user_id = %s AND play_date = %s AND question_id = %s",
+                    (user_id, play_date, question_id),
+                )
             if cur.fetchone() is not None:
                 raise SubmitError(409, "You already answered this question")
 
@@ -78,17 +108,20 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
                 # Anything that is not a valid answer: log it and let them try again.
                 if status != "valid":
                     if status in ("unmatched", "ambiguous"):
+                        # Alias-review log only (no user, no scoring); practice misses
+                        # are logged under the day they happened.
                         cur.execute(
                             "INSERT INTO match_misses (play_date, question_id, raw_answer, status) "
                             "VALUES (%s, %s, %s, %s)",
-                            (play_date, question_id, raw_answer[:200], status),
+                            (play_date or today(), question_id, raw_answer[:200], status),
                         )
                     else:
                         cur.execute(
                             "INSERT INTO attempts (user_id, play_date, question_id, "
-                            "raw_answer, matched_key, status) "
-                            "VALUES (%s, %s, %s, %s, %s, 'wrong')",
-                            (user_id, play_date, question_id, raw_answer[:200], key),
+                            "raw_answer, matched_key, status, mode, practice_set_id) "
+                            "VALUES (%s, %s, %s, %s, %s, 'wrong', %s, %s)",
+                            (user_id, play_date, question_id, raw_answer[:200], key,
+                             mode, practice_set_id if practice else None),
                         )
                     if can_retry:
                         return {"status": "wrong", "retry": True, "counted_as": name,
@@ -101,8 +134,9 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
             tier = None
             if is_valid:
                 tier, _source = effective_tier(cur, question_id, key)
-                # Answer counts are still kept (training data, reports); never read
-                # for scoring.
+            # Daily answer counts are still kept (reports); never read for scoring.
+            # Practice answers are not counted there.
+            if is_valid and not practice:
                 cur.execute(
                     "INSERT INTO answer_stats (play_date, question_id, answer_key, count) "
                     "VALUES (%s, %s, %s, 1) "
@@ -115,13 +149,14 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
 
             cur.execute(
                 "INSERT INTO submissions (user_id, play_date, question_id, raw_answer, "
-                "matched_key, match_method, match_score, is_valid, points, final_points, "
-                "tier, tier_version, elapsed_ms) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "matched_key, match_method, match_score, is_valid, points, "
+                "tier, tier_version, elapsed_ms, mode, practice_set_id) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (user_id, play_date, question_id, raw_answer[:200], key,
                  method if status != "timeout" else "unmatched",
-                 score, is_valid, points, points, tier,
-                 TIER_VERSION if tier else None, elapsed_ms),
+                 score, is_valid, points, tier,
+                 TIER_VERSION if tier else None, elapsed_ms,
+                 mode, practice_set_id if practice else None),
             )
 
     return {

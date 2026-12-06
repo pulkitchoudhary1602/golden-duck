@@ -94,6 +94,11 @@
   .playing #feedback .note { color: #9fe3ff; }
   #yesterdayNote { margin-top: 10px; padding: 8px 10px; background: #fff8e1; border-radius: 8px; }
   #yesterdayNote:empty { display: none; }
+  .menuBtns button { margin-right: 8px; }
+  button.secondary { background: #f1f1f1; color: #333; }
+  #catList button { margin: 8px 8px 0 0; }
+  #catList .soon { display: block; font-size: 11px; font-weight: 500; }
+  #doneActions button { margin-right: 8px; }
   @media (max-width: 600px) {
     #hud { width: calc(100% - 16px); padding: 9px 10px; }
     #hudTop { padding-right: 0; gap: 6px; }
@@ -131,6 +136,22 @@
   <input type="text" id="username" maxlength="24" placeholder="e.g. cricketfan">
   <button id="start">Start</button>
   <div id="loginMsg" class="bad"></div>
+</div>
+
+<div id="menu" class="card hidden">
+  <div>Playing as <b id="menuName"></b>
+    <button id="changeName" class="linkbtn" type="button">change</button></div>
+  <div class="menuBtns">
+    <button id="playDaily" type="button">Today's 7</button>
+    <button id="playPractice" type="button" class="secondary">Practice</button>
+  </div>
+  <div id="menuMsg" class="bad"></div>
+  <div id="practiceBox" class="hidden">
+    <h3 style="margin-bottom:4px">Practice</h3>
+    <div class="muted">Pick a category. Practice scores don't count towards today's results.</div>
+    <div id="catList"></div>
+    <button id="resumePractice" class="hidden secondary" type="button"></button>
+  </div>
 </div>
 
 <div id="sceneWrap" class="hidden" aria-hidden="true">
@@ -183,6 +204,10 @@
 
   <h3>Your answers</h3>
   <table id="resultTable"></table>
+  <div id="doneActions">
+    <button id="morePractice" class="hidden" type="button">Another practice set</button>
+    <button id="backMenu" class="secondary" type="button">Menu</button>
+  </div>
 </div>
 
 <script>
@@ -193,6 +218,8 @@ let liveScore = 0, introTimeout = null, questionLive = false;
 let lastTickSecond = null, lastResult = null, introShownAt = 0;
 let playDate = "", runsLog = {}, altitude = 0, altRaf = 0, blockedUntil = 0;
 let pendingNotice = "";   // shown once after yesterday's set closed mid-game
+let mode = "daily";       // "daily" (today's 7) or "practice"
+let practiceSetId = null, practiceCat = null;
 
 /* Name ownership: the server issues a token the first time a name plays; we keep
    it per name and send it on /submit and /result. */
@@ -202,7 +229,7 @@ function saveToken(name, t) { try { localStorage.setItem(tokenKey(name), t); } c
 
 async function api(path, opts = {}) {
   const headers = Object.assign({}, opts.headers);
-  const token = username && /^\/(submit|result)\b/.test(path) && getToken(username);
+  const token = username && /^\/(submit|result|practice\/(start|\d+))\b/.test(path) && getToken(username);
   if (token) headers["X-Player-Token"] = token;
   let res;
   try { res = await fetch(path, Object.assign({}, opts, { headers })); }
@@ -1170,29 +1197,55 @@ $("answer").addEventListener("focus", () => setTimeout(keepAnswerVisible, 50));
 /* ---------- quiz flow ---------- */
 $("username").value = localStorage.getItem("gd_user") || "";
 
+/* Start: check the name, then the menu (Today's 7 or Practice). */
 $("start").onclick = async () => {
   sound.unlock();                       // created/resumed inside the Start gesture
   username = $("username").value.trim();
   $("loginMsg").textContent = "";
+  let s;
+  try { s = await api("/status?username=" + encodeURIComponent(username)); }
+  catch (e) { $("loginMsg").textContent = e.detail; return; }
+  username = s.username;                // trimmed, in the casing the name was first used
+  localStorage.setItem("gd_user", username);
+  showMenu("");
+};
+$("username").addEventListener("keydown", e => { if (e.key === "Enter") $("start").click(); });
+
+function showMenu(msg) {
+  $("login").classList.add("hidden"); $("done").classList.add("hidden");
+  $("menu").classList.remove("hidden");
+  $("menuName").textContent = username;
+  $("menuMsg").textContent = msg || "";
+  $("practiceBox").classList.add("hidden");
+}
+$("changeName").onclick = () => {
+  $("menu").classList.add("hidden"); $("login").classList.remove("hidden");
+  $("username").focus();
+};
+$("playDaily").onclick = () => { sound.unlock(); startDaily(); };
+$("backMenu").onclick = () => { sound.click(); showMenu(""); };
+
+async function startDaily() {
+  $("menuMsg").textContent = "";
   let d, s;
   try {
     d = await api("/daily");
     s = await api("/status?username=" + encodeURIComponent(username) + "&play_date=" + d.play_date);
-  } catch (e) { $("loginMsg").textContent = e.detail; return; }
-  username = s.username;                // trimmed, in the casing the name was first used
+  } catch (e) { showMenu(e.detail); return; }
+  username = s.username;
   // Check the name before playing: 401/403 means someone else owns it,
   // 404 means a brand-new name (it is claimed by the first answer).
   let prev = null;
   try {
     prev = await api("/result?username=" + encodeURIComponent(username) + "&play_date=" + d.play_date);
   } catch (e) {
-    if (e.status !== 404) { $("loginMsg").textContent = e.detail; return; }
+    if (e.status !== 404) { showMenu(e.detail); return; }
   }
+  mode = "daily"; practiceSetId = null;
   questions = d.questions; timerSeconds = d.timer_seconds; playDate = d.play_date;
-  localStorage.setItem("gd_user", username);
   const done = new Set(s.answered_question_ids);
   idx = questions.findIndex(q => !done.has(q.question_id));
-  $("login").classList.add("hidden");
+  $("login").classList.add("hidden"); $("menu").classList.add("hidden");
   const notice = pendingNotice; pendingNotice = "";
   if (idx === -1) {
     idx = questions.length;
@@ -1214,8 +1267,87 @@ $("start").onclick = async () => {
     frameScene();
   }
   sound.click();
+}
+
+/* ---------- practice ---------- */
+const practiceKey = () => "gd_practice:" + username.toLowerCase();
+function savedPractice() { try { return localStorage.getItem(practiceKey()); } catch (e) { return null; } }
+
+$("playPractice").onclick = async () => {
+  sound.unlock(); sound.click();
+  $("menuMsg").textContent = "";
+  let c;
+  try { c = await api("/practice/categories"); } catch (e) { $("menuMsg").textContent = e.detail; return; }
+  $("catList").innerHTML = c.categories.map(k =>
+    `<button type="button" class="${k.available ? "" : "secondary"}" data-cat="${esc(k.key)}"` +
+    `${k.available ? "" : " disabled"}>${esc(k.label)}` +
+    `${k.available ? "" : '<span class="soon">coming soon</span>'}</button>`).join("");
+  $("catList").querySelectorAll("button").forEach(b => { b.onclick = () => startPractice(b.dataset.cat); });
+  $("practiceBox").classList.remove("hidden");
+  // A set started earlier (e.g. before a refresh) can be continued.
+  $("resumePractice").classList.add("hidden");
+  const saved = savedPractice();
+  if (!saved) return;
+  try {
+    const s = await api(`/practice/${saved}?username=` + encodeURIComponent(username));
+    const left = s.questions.length - s.answered_question_ids.length;
+    if (left > 0) {
+      $("resumePractice").textContent =
+        `Continue your ${s.category_label} set (${s.answered_question_ids.length} of ${s.questions.length} done)`;
+      $("resumePractice").onclick = () => { sound.click(); playPractice(s); };
+      $("resumePractice").classList.remove("hidden");
+    }
+  } catch (e) {}
 };
-$("username").addEventListener("keydown", e => { if (e.key === "Enter") $("start").click(); });
+
+async function startPractice(cat) {
+  sound.unlock(); sound.click();
+  $("menuMsg").textContent = "";
+  let s;
+  try {
+    s = await api("/practice/start", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, category: cat })
+    });
+  } catch (e) {
+    const msg = e.status === 429 ? `${e.detail} (${Math.max(1, e.retryAfter || 1)} s)` : e.detail;
+    if (!$("done").classList.contains("hidden")) { $("doneNote").textContent = msg; return; }
+    $("menuMsg").textContent = msg; return;
+  }
+  try { localStorage.setItem(practiceKey(), String(s.practice_set_id)); } catch (e) {}
+  playPractice(s);
+}
+
+async function playPractice(s) {
+  mode = "practice"; practiceSetId = s.practice_set_id; practiceCat = s.category;
+  questions = s.questions; timerSeconds = s.timer_seconds;
+  playDate = "practice-" + s.practice_set_id;          // only keys the altitude cache
+  const done = new Set(s.answered_question_ids);
+  idx = questions.findIndex(q => !done.has(q.question_id));
+  $("menu").classList.add("hidden"); $("done").classList.add("hidden");
+  if (idx === -1) { idx = questions.length; showDone("You've finished this practice set."); return; }
+  liveScore = 0;
+  if (done.size) {
+    try {
+      const r = await api(`/result?username=${encodeURIComponent(username)}&practice_set_id=${practiceSetId}`);
+      liveScore = r.total_points;
+    } catch (e) {}
+  }
+  runsLog = loadRunsLog();
+  altitude = questions.reduce((sum, q) =>
+    sum + (done.has(q.question_id) ? (ALT_GAIN[runsLog[q.question_id]] || 0) : 0), 0);
+  showAltitude(altitude);
+  $("liveScore").textContent = liveScore;
+  scene.setTotal(questions.length);
+  setPlayChrome(true);
+  $("game").classList.remove("hidden");
+  showQuestion();
+  const note = `Practice: ${s.category_label}.` + (s.message ? " " + s.message : "");
+  $("feedback").innerHTML = `<p class="note">${esc(note)}</p>`;
+  frameScene();
+  sound.click();
+}
+$("morePractice").onclick = () => { if (practiceCat) startPractice(practiceCat); };
 
 function showQuestion() {
   const q = questions[idx];
@@ -1296,9 +1428,11 @@ async function send(final) {
     r = await api("/submit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, question_id: questions[idx].question_id,
-                             answer: typed, elapsed_ms: elapsed, final,
-                             play_date: playDate })
+      body: JSON.stringify(Object.assign(
+        { username, question_id: questions[idx].question_id,
+          answer: typed, elapsed_ms: elapsed, final },
+        mode === "practice" ? { mode: "practice", practice_set_id: practiceSetId }
+                            : { play_date: playDate }))
     });
   } catch (e) { err = e; }
   busy = false;
@@ -1387,9 +1521,8 @@ function restartForNewDay(msg) {
   cancelAnimationFrame(altRaf); altRaf = 0;
   setPlayChrome(false);
   $("game").classList.add("hidden"); $("done").classList.add("hidden");
-  $("login").classList.remove("hidden");
   pendingNotice = msg;
-  $("start").click();                   // loads today's set for the same name
+  startDaily();                         // loads today's set for the same name
 }
 
 $("submit").onclick = () => send(false);
@@ -1479,18 +1612,28 @@ async function showDone(note) {
   $("game").classList.add("hidden");
   $("done").classList.remove("hidden");
   $("doneNote").textContent = note;
+  const practice = mode === "practice";
+  $("morePractice").classList.toggle("hidden", !practice);
+  $("copyResult").classList.toggle("hidden", practice);
+  $("yesterdayNote").textContent = "";
   let r;
   try {
-    r = await api("/result?username=" + encodeURIComponent(username) + "&play_date=" + playDate);
+    r = await api("/result?username=" + encodeURIComponent(username) +
+                  (practice ? "&practice_set_id=" + practiceSetId : "&play_date=" + playDate));
   } catch (e) {
     $("doneNote").textContent = (note ? note + " " : "") + "Couldn't load your results: " + e.detail;
     return;
   }
-  lastResult = r;
+  lastResult = practice ? null : r;
   $("copyMsg").textContent = "";
   $("total").textContent = r.total_points;
 
-  if (r.percentile == null) {
+  if (practice) {                       // practice: no percentile, curve or banner
+    $("percentileText").textContent = `Practice: ${r.category_label}`;
+    $("percentileNote").textContent = "Practice scores aren't compared with other players " +
+      "and don't count towards today's results.";
+    $("curveBox").innerHTML = "";
+  } else if (r.percentile == null) {
     $("percentileText").textContent = "You're the first to finish today!";
     $("percentileNote").textContent = "Check back later to see how you compare.";
   } else {
@@ -1499,9 +1642,11 @@ async function showDone(note) {
       ? `Based on ${r.other_players} other ${r.other_players === 1 ? "player" : "players"} so far. This gets more accurate as more people play.`
       : `Compared with ${r.other_players} other players who finished today.`;
   }
-  $("curveBox").innerHTML = r.other_players >= 10
-    ? drawCurve(r.histogram, r.bin_size, r.total_points)
-    : "";
+  if (!practice) {
+    $("curveBox").innerHTML = r.other_players >= 10
+      ? drawCurve(r.histogram, r.bin_size, r.total_points)
+      : "";
+  }
 
   $("resultTable").innerHTML =
     "<tr><th>Question</th><th>Your answer</th><th class='num'>Points</th></tr>" +
@@ -1514,7 +1659,7 @@ async function showDone(note) {
       return `<tr><td><div class="q">Q${a.position}. ${esc(a.prompt)}</div></td>` +
              `<td>${mark}${esc(final)}</td><td class="num">${pts}</td></tr>`;
     }).join("");
-  showYesterday();
+  if (!practice) showYesterday();
 }
 
 /* One line on the results card with yesterday's final score, once it is final. */

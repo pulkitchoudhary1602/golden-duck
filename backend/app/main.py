@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Literal
 
 import psycopg2
 import redis
@@ -11,10 +12,12 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from app.auth import ApiError, authorize, clean_username
-from app.clock import FINALIZE_AT, GAME_TZ, can_finalize, finalizes_at, today
+from app.clock import GAME_TZ, day_closes_at, today
 from app.config import DATABASE_URL as DB_DSN, REDIS_URL
-from app.finalize import finalize_pending, resolve_play_date
+from app.days import is_closed, resolve_play_date
 from app.matcher import PlayerIndex
+from app.practice import (SET_SIZE, START_LIMITS, categories, load_set, practice_result,
+                          start_practice)
 from app.ratelimit import SUBMIT_LIMITS, RateLimiter
 from app.rollout import ensure_day
 from app.submit import SubmitError, process_submission
@@ -45,33 +48,15 @@ def prepare_days():
             conn.close()
 
 
-def finalize_closed_days():
-    """Compute final points for every closed day not finalized yet. Safe any time:
-    finalize_day() refuses days that have not closed and is idempotent."""
-    conn = None
-    try:
-        conn = get_conn()
-        for r in finalize_pending(conn):
-            print(f"[finalize] {r}")
-    except Exception as e:
-        print(f"[finalize] failed: {e}")
-    finally:
-        if conn:
-            conn.close()
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.index = PlayerIndex(DB_DSN)  # load players and aliases once
     app.state.limiter = RateLimiter(REDIS_URL)
     prepare_days()
-    finalize_closed_days()      # catch up, e.g. after the host slept through 00:30
     sched = BackgroundScheduler(timezone=GAME_TZ)
     # Idempotent, so running it several times a day is harmless.
     sched.add_job(prepare_days, "cron", hour="0,12,23", minute=30,
                   id="prepare_days", replace_existing=True)
-    sched.add_job(finalize_closed_days, "cron", hour=FINALIZE_AT.hour,
-                  minute=FINALIZE_AT.minute, id="finalize", replace_existing=True)
     sched.start()
     yield
     sched.shutdown(wait=False)
@@ -169,22 +154,36 @@ class SubmitIn(BaseModel):
     answer: str = Field(min_length=1, max_length=100)
     elapsed_ms: int = Field(ge=0)
     final: bool = False
-    play_date: date | None = None   # the set being played; omitted = today
+    play_date: date | None = None   # daily: the set being played; omitted = today
+    mode: Literal["daily", "practice"] = "daily"
+    practice_set_id: int | None = None      # practice: the set being played
+
+
+def client_ip(request: Request) -> str:
+    # Behind a proxy, run uvicorn with --proxy-headers so this is the real client IP.
+    return request.client.host if request.client else "unknown"
 
 
 @app.post("/submit")
 def submit(body: SubmitIn, request: Request,
            x_player_token: str | None = Header(default=None)):
     username = clean_username(body.username)
-    # Behind a proxy, run uvicorn with --proxy-headers so this is the real client IP.
-    ip = request.client.host if request.client else "unknown"
-    app.state.limiter.check("submit", SUBMIT_LIMITS, user=username.lower(), ip=ip)
-    play_date = resolve_play_date(body.play_date)   # yesterday only until 00:10, else 409
+    app.state.limiter.check("submit", SUBMIT_LIMITS, user=username.lower(),
+                            ip=client_ip(request))
+    if body.mode == "practice":
+        if body.practice_set_id is None:
+            raise ApiError(400, "practice_set_id is required for practice answers.")
+        play_date = None
+    else:
+        if body.practice_set_id is not None:
+            raise ApiError(400, "practice_set_id is only for mode practice.")
+        play_date = resolve_play_date(body.play_date)  # yesterday only until 00:10, else 409
     conn = get_conn()
     try:
         return process_submission(
             conn, app.state.index, username, body.question_id,
             body.answer, body.elapsed_ms, play_date, body.final, token=x_player_token,
+            mode=body.mode, practice_set_id=body.practice_set_id,
         )
     except SubmitError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
@@ -192,8 +191,28 @@ def submit(body: SubmitIn, request: Request,
         conn.close()
 
 
+def answer_rows(rows):
+    """Per-question result entries for /result (daily and practice alike)."""
+    return [
+        {
+            "position": r["position"],
+            "prompt": r["prompt"],
+            "answered": r["raw_answer"] is not None,
+            "your_answer": r["raw_answer"],
+            "counted_as": r["counted_as"],                    # the accepted answer
+            "match_method": r["match_method"],
+            "is_valid": r["is_valid"],
+            "points": r["points"] or 0,                       # final since submit
+            "tier": r["tier"],                                # None: no valid answer
+            "tier_label": label(r["tier"]),
+        }
+        for r in rows
+    ]
+
+
 @app.get("/result")
 def result(username: str, play_date: date | None = None,
+           practice_set_id: int | None = None,
            x_player_token: str | None = Header(default=None)):
     username = clean_username(username)
     play_date = play_date or today()
@@ -205,23 +224,29 @@ def result(username: str, play_date: date | None = None,
                 cur.execute("SELECT username FROM users WHERE user_id = %s", (uid,))
                 username = cur.fetchone()[0]          # display casing (first typed)
 
+        if practice_set_id is not None:   # practice: own answers only, no comparison
+            p = practice_result(conn, practice_set_id, uid)
+            answers = answer_rows(p.pop("rows"))
+            return {"username": username, **p,
+                    "total_points": sum(a["points"] for a in answers),
+                    "answers": answers,
+                    **({"player_token": new_token} if new_token else {})}
+
         # Points are final at submit time; a day is "final" once it has closed (no
-        # more answers can arrive, so the percentile stops moving). COALESCE keeps
-        # rows from the old rarity scoring readable. Fixed strings, never user input.
-        final = can_finalize(play_date)
-        PTS = "COALESCE(final_points, points)"
-        S_PTS = "COALESCE(s.final_points, s.points)"
+        # more answers can arrive, so the percentile stops moving).
+        final = is_closed(play_date)
 
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
                 "SELECT ds.position, q.prompt, s.raw_answer, s.matched_key, "
                 "       COALESCE(p.full_name, p.name) AS counted_as, "
-                "       s.match_method, s.is_valid, " + S_PTS + " AS points, "
+                "       s.match_method, s.is_valid, s.points, "
                 "       s.tier "
                 "FROM daily_sets ds "
                 "JOIN questions q USING (question_id) "
                 "LEFT JOIN submissions s ON s.question_id = ds.question_id "
                 "     AND s.play_date = ds.play_date AND s.user_id = %s "
+                "     AND s.mode = 'daily' "
                 "LEFT JOIN players p ON p.player_id = s.matched_key "
                 "WHERE ds.play_date = %s ORDER BY ds.position",
                 (uid, play_date),
@@ -233,8 +258,9 @@ def result(username: str, play_date: date | None = None,
             # Compare with the other players who finished every question that day.
             cur.execute(
                 "WITH t AS ("
-                "  SELECT user_id, SUM(" + PTS + ")::int AS total FROM submissions "
-                "  WHERE play_date = %s GROUP BY user_id HAVING COUNT(*) = %s) "
+                "  SELECT user_id, SUM(points)::int AS total FROM submissions "
+                "  WHERE play_date = %s AND mode = 'daily' "
+                "  GROUP BY user_id HAVING COUNT(*) = %s) "
                 "SELECT COUNT(*) FILTER (WHERE user_id <> %s) AS others, "
                 "       COUNT(*) FILTER (WHERE user_id <> %s AND total < %s) AS below, "
                 "       COUNT(*) FILTER (WHERE user_id <> %s AND total = %s) AS ties "
@@ -245,8 +271,9 @@ def result(username: str, play_date: date | None = None,
 
             cur.execute(
                 "WITH t AS ("
-                "  SELECT SUM(" + PTS + ")::int AS total FROM submissions "
-                "  WHERE play_date = %s GROUP BY user_id HAVING COUNT(*) = %s) "
+                "  SELECT SUM(points)::int AS total FROM submissions "
+                "  WHERE play_date = %s AND mode = 'daily' "
+                "  GROUP BY user_id HAVING COUNT(*) = %s) "
                 "SELECT (total / %s) * %s AS start, COUNT(*) AS count "
                 "FROM t GROUP BY 1 ORDER BY 1",
                 (play_date, n_questions, BIN_SIZE, BIN_SIZE),
@@ -260,26 +287,13 @@ def result(username: str, play_date: date | None = None,
     if others > 0:
         percentile = round((c["below"] + 0.5 * c["ties"]) / others * 100)
 
-    answers = [
-        {
-            "position": r["position"],
-            "prompt": r["prompt"],
-            "answered": r["raw_answer"] is not None,
-            "your_answer": r["raw_answer"],
-            "counted_as": r["counted_as"],
-            "match_method": r["match_method"],
-            "is_valid": r["is_valid"],
-            "points": r["points"] or 0,                       # final since submit
-            "tier": r["tier"],                                # None: no valid answer
-            "tier_label": label(r["tier"]),
-        }
-        for r in rows
-    ]
+    answers = answer_rows(rows)
     return {
         "username": username,
+        "mode": "daily",
         "play_date": play_date.isoformat(),
         "final": final,
-        "finalizes_at": finalizes_at(play_date).isoformat(),
+        "closes_at": day_closes_at(play_date).isoformat(),
         "total_points": my_total,
         "answers": answers,
         "percentile": percentile,
@@ -306,13 +320,66 @@ def user_status(username: str, play_date: date | None = None):
             cur.execute(
                 "SELECT s.question_id FROM submissions s "
                 "JOIN users u USING (user_id) "
-                "WHERE lower(u.username) = lower(%s) AND s.play_date = %s",
+                "WHERE lower(u.username) = lower(%s) AND s.play_date = %s "
+                "  AND s.mode = 'daily'",
                 (name, play_date),
             )
             answered = [r[0] for r in cur.fetchall()]
     finally:
         conn.close()
     return {"username": name, "answered_question_ids": answered}
+
+
+# ---------------- practice mode ----------------
+
+@app.get("/practice/categories")
+def practice_categories():
+    """Categories with their approved question counts; available = enough for a set."""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            return {"categories": categories(cur), "set_size": SET_SIZE}
+    finally:
+        conn.close()
+
+
+class PracticeStartIn(BaseModel):
+    username: str = Field(max_length=100)
+    category: Literal["ipl", "t20i", "odi", "test", "cross", "all"]
+
+
+@app.post("/practice/start")
+def practice_start(body: PracticeStartIn, request: Request,
+                   x_player_token: str | None = Header(default=None)):
+    """A new practice set for this player (token like /submit; 1 per 10 s)."""
+    username = clean_username(body.username)
+    ip = client_ip(request)
+    conn = get_conn()
+    try:
+        out = start_practice(
+            conn, username, x_player_token, body.category,
+            limit=lambda: app.state.limiter.check("practice_start", START_LIMITS,
+                                                  user=username.lower(), ip=ip))
+    finally:
+        conn.close()
+    return {**out, "timer_seconds": TIMER_SECONDS}
+
+
+@app.get("/practice/{practice_set_id}")
+def practice_get(practice_set_id: int, username: str,
+                 x_player_token: str | None = Header(default=None)):
+    """The stored set again (after a refresh), with the questions already answered."""
+    username = clean_username(username)
+    conn = get_conn()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                uid, new_token = authorize(cur, username, x_player_token, create=False)
+                out = load_set(cur, practice_set_id, uid)
+    finally:
+        conn.close()
+    return {**out, "timer_seconds": TIMER_SECONDS,
+            **({"player_token": new_token} if new_token else {})}
 
 
 @app.get("/")

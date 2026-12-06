@@ -10,6 +10,7 @@ import sys  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+from app.practice import CATEGORIES  # noqa: E402
 from app.tiers import UNFINISHED_SEASONS, compute_answer_features  # noqa: E402
 
 from dbconfig import DB_DSN  # noqa: E402  DATABASE_URL, or the local default
@@ -341,6 +342,15 @@ TEMPLATES = [
 
 TEMPLATE_AXIS = {t["name"]: t["axis"] for t in TEMPLATES}
 
+# Practice-mode category of each template's questions (backend/app/practice.py):
+# ipl, t20i, odi, test or cross. A template without category= is IPL; every
+# template above is built from IPL deliveries.
+DEFAULT_CATEGORY = "ipl"
+TEMPLATE_CATEGORY = {t["name"]: t.get("category", DEFAULT_CATEGORY) for t in TEMPLATES}
+_bad = {n: c for n, c in TEMPLATE_CATEGORY.items() if c not in CATEGORIES}
+if _bad:
+    raise SystemExit(f"Unknown category in TEMPLATES: {_bad}; allowed {CATEGORIES}")
+
 
 def make_slug(name, params):
     raw = name + "-" + "-".join(str(v) for v in params.values())
@@ -421,11 +431,13 @@ def main():
             stored_sql = cur.mogrify(t["sql"], params).decode()   # standalone SQL
             cur.execute(
                 "INSERT INTO questions (slug, prompt, answer_type, sql_query, "
-                "is_active, status, template, params, answer_count, difficulty, fame, axis) "
-                "VALUES (%s, %s, 'player', %s, FALSE, 'draft', %s, %s, %s, %s, %s, %s) "
+                "is_active, status, template, params, answer_count, difficulty, fame, axis, "
+                "category) "
+                "VALUES (%s, %s, 'player', %s, FALSE, 'draft', %s, %s, %s, %s, %s, %s, %s) "
                 "RETURNING question_id",
                 (slug, t["prompt"].format(**shown), stored_sql, t["name"],
-                 Json(params), n, difficulty_from(fame), fame, t["axis"]),
+                 Json(params), n, difficulty_from(fame), fame, t["axis"],
+                 TEMPLATE_CATEGORY[t["name"]]),
             )
             qid = cur.fetchone()[0]
             cur.executemany(

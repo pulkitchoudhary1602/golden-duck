@@ -1,7 +1,9 @@
 """Calibration report: how real players' valid answers fall into tiers, per axis,
 next to the target mix. Use it to recalibrate TIER_CUTS once people have played.
 
-Usage (repo root):  backend\\.venv\\Scripts\\python.exe scripts\\tier_report.py [--since 2026-12-01]
+Usage (repo root):  backend\\.venv\\Scripts\\python.exe scripts\\tier_report.py [--since 2026-12-01] [--mode daily|practice|all]
+
+Daily answers only by default; practice answers (mode = practice) with --mode.
 
 Counts each player's final valid answers (test users excluded; clean_test_data.py's
 TEST_NAME_RE) by the tier stored on the submission and the question's axis. Rows from
@@ -28,6 +30,7 @@ ENOUGH = 300          # below this many valid answers the shares are mostly nois
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--since", type=date.fromisoformat, default=date(2000, 1, 1))
+    ap.add_argument("--mode", choices=("daily", "practice", "all"), default="daily")
     args = ap.parse_args()
 
     conn = psycopg2.connect(DB_DSN)
@@ -38,17 +41,19 @@ def main():
             "SELECT COALESCE(q.axis, '(none)'), s.tier, s.tier_version, COUNT(*), "
             "       COUNT(DISTINCT s.user_id), COUNT(DISTINCT s.play_date) "
             "FROM submissions s JOIN questions q USING (question_id) "
-            "WHERE s.is_valid AND s.play_date >= %s AND s.user_id <> ALL(%s::uuid[]) "
-            "GROUP BY 1, 2, 3", (args.since, excluded))
+            "WHERE s.is_valid AND s.created_at >= %s AND s.user_id <> ALL(%s::uuid[]) "
+            "  AND (%s = 'all' OR s.mode = %s) "
+            "GROUP BY 1, 2, 3", (args.since, excluded, args.mode, args.mode))
         rows = cur.fetchall()
         cur.execute(
             "SELECT COUNT(*), COUNT(*) FILTER (WHERE is_valid), COUNT(DISTINCT user_id), "
             "       COUNT(DISTINCT play_date) FROM submissions "
-            "WHERE play_date >= %s AND user_id <> ALL(%s::uuid[])", (args.since, excluded))
+            "WHERE created_at >= %s AND user_id <> ALL(%s::uuid[]) "
+            "  AND (%s = 'all' OR mode = %s)", (args.since, excluded, args.mode, args.mode))
         total, valid, players, days = cur.fetchone()
     conn.close()
 
-    print(f"Submissions since {args.since}: {total} final answers, {valid} valid, "
+    print(f"Submissions ({args.mode}) since {args.since}: {total} final answers, {valid} valid, "
           f"{players} players, {days} days ({len(excluded)} test users excluded).")
     if not valid:
         print("No valid answers from real players yet: nothing to calibrate.")

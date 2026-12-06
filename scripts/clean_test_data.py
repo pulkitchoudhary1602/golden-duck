@@ -11,13 +11,14 @@ Usage (from the repo root):
 How test data is identified:
   * Users whose name matches TEST_NAME_RE (test*, tester*, tiertest*, user<digits>,
     fake*, bot*, demo*), plus anything named with --users / --prefix, or all users
-    with --all-users. Their submissions and attempts go with them.
+    with --all-users. Their submissions, attempts and practice sets go with them
+    (daily and practice alike).
   * match_misses has no user column, so it cannot be tied to a user: it is only
     cleared (all rows) with --misses or --all-users.
-  * answer_stats is derived from valid submissions. For every (day, question) that
-    lost a submission, it is rebuilt from the submissions that remain, so rarity
-    scoring stops counting deleted test answers. Points already awarded to the
-    remaining submissions are NOT recomputed.
+  * answer_stats is derived from valid daily submissions (practice answers are
+    never counted there). For every (day, question) that lost a daily submission,
+    it is rebuilt from the daily submissions that remain. Points are fixed at submit
+    and are never recomputed.
 
 Never touched: players, matches, deliveries, questions, question_answers, aliases,
 daily_sets, team_names. Everything runs in one transaction.
@@ -30,7 +31,8 @@ import psycopg2
 from dbconfig import DB_DSN
 
 TEST_NAME_RE = re.compile(r"^(test|tester|tiertest|fake|bot|demo)[\w .-]*$|^user\d+$", re.I)
-WRITES = ("attempts", "submissions", "users", "answer_stats", "match_misses")  # nothing else
+WRITES = ("attempts", "submissions", "practice_sets", "practice_set_questions", "users",
+          "answer_stats", "match_misses")  # nothing else
 
 
 def main():
@@ -80,7 +82,7 @@ def main():
     affected = []
     if ids:
         cur.execute("SELECT DISTINCT play_date, question_id FROM submissions "
-                    "WHERE user_id = ANY(%s::uuid[]) AND is_valid", (ids,))
+                    "WHERE user_id = ANY(%s::uuid[]) AND is_valid AND mode = 'daily'", (ids,))
         affected = cur.fetchall()
     cur.execute("SELECT COUNT(*) FROM match_misses")
     misses = cur.fetchone()[0]
@@ -99,6 +101,8 @@ def main():
         if ids:
             cur.execute("DELETE FROM attempts WHERE user_id = ANY(%s::uuid[])", (ids,))
             cur.execute("DELETE FROM submissions WHERE user_id = ANY(%s::uuid[])", (ids,))
+            # practice_set_questions go with their set (ON DELETE CASCADE)
+            cur.execute("DELETE FROM practice_sets WHERE user_id = ANY(%s::uuid[])", (ids,))
             cur.execute("DELETE FROM users WHERE user_id = ANY(%s::uuid[])", (ids,))
             for play_date, qid in affected:
                 cur.execute("DELETE FROM answer_stats WHERE play_date = %s AND question_id = %s",
@@ -106,7 +110,7 @@ def main():
                 cur.execute(
                     "INSERT INTO answer_stats (play_date, question_id, answer_key, count) "
                     "SELECT play_date, question_id, matched_key, COUNT(*) FROM submissions "
-                    "WHERE play_date = %s AND question_id = %s AND is_valid "
+                    "WHERE play_date = %s AND question_id = %s AND is_valid AND mode = 'daily' "
                     "GROUP BY play_date, question_id, matched_key", (play_date, qid))
         if clear_misses:
             cur.execute("DELETE FROM match_misses")

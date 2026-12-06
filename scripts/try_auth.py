@@ -131,7 +131,7 @@ def main():
     cooldown()
 
     # 4. username validation
-    for bad in ["a", "x" * 25, "bad<name>", "   ", "emoji🦆", "tab\tname"]:
+    for bad in ["a", "x" * 25, "bad<name>", "   ", "emojiðŸ¦†", "tab\tname"]:
         s1, b1, _ = call("GET", "/status?username=" + urllib.parse.quote(bad))
         s2, _, _ = submit(qid, bad)
         check(f"invalid username {bad!r} rejected", s1 == 400 and s2 == 400 and "error" in b1,
@@ -162,8 +162,8 @@ def main():
     check("an answer for tomorrow gets 400", s == 400, f"{s} {b}")
     s, b, _ = call("GET", f"/result?username={name}", token=token)
     answers = b.get("answers", [])
-    check("/result today: final=false, finalizes_at set",
-          s == 200 and b.get("final") is False and "finalizes_at" in b, f"{s}")
+    check("/result today: final=false, closes_at set",
+          s == 200 and b.get("final") is False and "closes_at" in b, f"{s}")
     check("/result answers carry points, tier and tier_label; no provisional_points",
           bool(answers) and all({"points", "tier", "tier_label"} <= set(a)
                                 and "provisional_points" not in a for a in answers),
