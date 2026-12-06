@@ -93,6 +93,8 @@ def api_error(request: Request, e: ApiError):
 
 @app.get("/health")
 def health():
+    """Used by the host's health check: HTTP 503 when the database is unreachable.
+    Redis being down stays 200 (rate limiting fails open). A few tiny queries only."""
     status = {"api": "ok", "db": "down", "redis": "down",
               "approved_questions": None, "today": today().isoformat(),
               "today_set": None}
@@ -121,7 +123,7 @@ def health():
     except Exception:
         pass
 
-    return status
+    return JSONResponse(status, status_code=200 if status["db"] == "ok" else 503)
 
 
 def fetch_daily(conn, play_date):

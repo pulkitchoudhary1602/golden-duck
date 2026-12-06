@@ -22,5 +22,24 @@ services:
     ports:
       - "6379:6379"
 
+  # The API in a container, built like production. Not started by a plain
+  # `docker compose up -d` (local dev keeps running uvicorn from the venv). Start it with
+  #   docker compose --profile api up -d --build      -> http://localhost:8080
+  api:
+    profiles: ["api"]
+    build: .
+    container_name: goldenduck-api
+    environment:
+      DATABASE_URL: postgresql://app:app@db:5432/goldenduck
+      REDIS_URL: redis://redis:6379/0
+      PORT: "8000"
+    ports:
+      - "8080:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
 volumes:
   pgdata:

@@ -47,13 +47,7 @@ class PlayerIndex:
             for alias, pid in cur.fetchall():
                 self.alias_to_ids[alias].add(pid)
 
-            cur.execute(
-                "SELECT pid, COUNT(*) FROM ("
-                "  SELECT batter_id AS pid FROM deliveries "
-                "  UNION ALL SELECT bowler_id FROM deliveries"
-                ") x GROUP BY pid"
-            )
-            self.activity = dict(cur.fetchall())
+            self.activity = self._load_activity(cur)
         conn.close()
 
         self.surname_to_ids = defaultdict(set)
@@ -61,6 +55,26 @@ class PlayerIndex:
             self.surname_to_ids[normalize(name).split()[-1]].add(pid)
 
         self.alias_list = list(self.alias_to_ids.keys())
+
+    @staticmethod
+    def _load_activity(cur):
+        """Deliveries faced + bowled per player, for tie-breaking shared names.
+        Counted from deliveries when they are loaded (local, as before); otherwise
+        read from player_activity (015), the same counts precomputed, so production
+        does not need the deliveries table."""
+        cur.execute("SELECT EXISTS (SELECT 1 FROM deliveries)")
+        if not cur.fetchone()[0]:
+            cur.execute("SELECT to_regclass('player_activity') IS NOT NULL")
+            if cur.fetchone()[0]:
+                cur.execute("SELECT player_id, deliveries FROM player_activity")
+                return dict(cur.fetchall())
+        cur.execute(
+            "SELECT pid, COUNT(*) FROM ("
+            "  SELECT batter_id AS pid FROM deliveries "
+            "  UNION ALL SELECT bowler_id FROM deliveries"
+            ") x GROUP BY pid"
+        )
+        return dict(cur.fetchall())
 
     def _dominant(self, ids):
         """Return the one player who clearly out-plays the rest, else None."""

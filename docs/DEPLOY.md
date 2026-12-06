@@ -1,0 +1,281 @@
+# Deploying Golden Duck
+
+Production runs on **Render**, in the Singapore region:
+
+| Piece | Render service | Plan in `render.yaml` |
+|---|---|---|
+| API and page (this repo's `Dockerfile`) | Web service `golden-duck-api` | free |
+| Postgres 16 | Database `golden-duck-db` | free |
+| Redis (rate limits only) | Key Value `golden-duck-redis` | free |
+
+**Why Render and not Railway:**
+- One `render.yaml` Blueprint creates all three services and wires their URLs together.
+- Render has free plans for a web service, Postgres and Key Value.
+- Railway has no lasting free plan. It doesn't put the server to sleep, which is nicer, but you pay from day one.
+
+If the free plan's sleeping (below) becomes a problem, move the web service to a paid plan.
+
+> **Check Render's current free-plan limits before launch.** At the time of writing:
+> - A free web service sleeps after about 15 minutes without traffic.
+> - A free Postgres database expires after 30 days and has no backups.
+>
+> For a real launch, put the database on a paid plan.
+
+Question generation and alias work stay local. Production never needs the `deliveries` table (see "Reference data" below).
+
+---
+
+## Environment variables
+
+| Variable | Set by | Value |
+|---|---|---|
+| `DATABASE_URL` | Blueprint (from `golden-duck-db`) | Internal Postgres URL. `postgres://` is accepted too. |
+| `REDIS_URL` | Blueprint (from `golden-duck-redis`) | Internal Key Value URL |
+| `PORT` | Render | Don't set it yourself. The container listens on `$PORT` (8000 if unset). |
+
+Nothing else is needed. With none of these set, the app uses the local Docker defaults (see `.env.example`).
+
+The container runs:
+
+```
+uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips='*'
+```
+
+- **One worker on purpose.** The scheduler (daily question rollout, and the end-of-day finalize at 00:30 IST) runs inside the API process.
+- **Several instances are still safe.**
+  - The rollout and the finalize each take a Postgres advisory lock per day, then check whether the work is already done.
+  - This was tested by starting three containers at once on one database. Exactly one built each day's set and finalized the past day; the other two did nothing.
+- **Proxy headers:** `--proxy-headers` makes the per-IP rate limit see the player's IP instead of Render's proxy. It can be fooled by a faked header until the fix in "TODO after first deploy" below is in.
+
+---
+
+## Reference data: what production gets
+
+`scripts\export_reference_data.ps1` dumps these tables from your local database:
+- `players`, `aliases`, `matches`, `team_names`
+- `questions` and `question_answers` (the import keeps only approved questions)
+- `player_activity`
+
+It never dumps `users`, `submissions`, `attempts`, `match_misses`, `answer_stats`, `daily_sets` or `scored_days`.
+
+`deliveries` is left out by default. The API used `deliveries` for one thing only: each player's activity count, which breaks ties between players who share a surname. File 015 precomputes those counts into `player_activity`. The matcher reads them from there when `deliveries` is empty, and counts from `deliveries` when it is loaded (your local machine, unchanged). Both paths gave identical counts and identical match results in testing.
+
+| Dump | Size | Gzipped |
+|---|---|---|
+| Without deliveries (default) | 0.8 MB | 0.1 MB |
+| With deliveries (`-IncludeDeliveries`) | 25 MB | 2.2 MB |
+
+Locally, `deliveries` takes up 46 MB including indexes.
+
+---
+
+## Numbered SQL files: exact order
+
+Run them in this order. `scripts\apply_sql_files.ps1` does exactly this. Every file is safe to re-run.
+
+| # | File | Kind |
+|---|---|---|
+| 1 | `001_core_schema.sql` | schema |
+| 2 | `002_deliveries.sql` | schema (the table stays empty in production) |
+| 3 | `003_game_schema.sql` | schema |
+| 4 | `004_team_names.sql` | schema **and reference data** (19 team names; the import reloads them) |
+| 5 | `005_question_01.sql` | **reference data** (seed question 1; the import replaces it) |
+| 6 | `006_questions_02_07.sql` | **reference data** (seed questions 2–7; the import replaces them) |
+| 7 | `007_fullnames_misses.sql` | schema |
+| 8 | `008_attempts.sql` | schema |
+| 9 | `009_question_bank.sql` | schema |
+| 10 | `010_fame.sql` | schema |
+| 11 | `011_player_tokens.sql` | schema |
+| 12 | `012_username_ci.sql` | schema |
+| 13 | `013_final_scoring.sql` | schema |
+| 14 | `014_deliveries_batting_team.sql` | schema (new: the column existed locally but no file created it) |
+| 15 | `015_player_activity.sql` | schema (it also refreshes the counts when `deliveries` has rows, i.e. locally only) |
+
+When you add a file later, add it to `apply_sql_files.ps1` and to this table.
+
+---
+
+## First deploy, step by step
+
+All commands run from the repo root in Windows PowerShell. Keep the local `goldenduck-db` container running: the scripts use its `psql` and `pg_dump`, so you don't need Postgres installed.
+
+**1. Locally: bring your database up to date and export.**
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\apply_sql_files.ps1
+powershell -ExecutionPolicy Bypass -File scripts\export_reference_data.ps1
+```
+This writes `data\reference.sql`, about 0.8 MB. `data\` is git-ignored.
+
+**2. Push the repo to GitHub** (you commit and push yourself).
+
+**3. In the Render dashboard:**
+1. Choose **New → Blueprint** and pick the repo. Render reads `render.yaml` and shows three resources; click **Apply**.
+2. The first deploy of `golden-duck-api` will **fail or restart repeatedly**. That's expected: the database has no tables yet.
+3. Open `golden-duck-db`, go to **Connect**, and copy the **External Database URL**.
+
+**4. Create the schema and load the reference data:**
+```powershell
+$env:PROD_DB = "<External Database URL>"
+powershell -ExecutionPolicy Bypass -File scripts\apply_sql_files.ps1 -DatabaseUrl $env:PROD_DB
+powershell -ExecutionPolicy Bypass -File scripts\import_reference_data.ps1 -DatabaseUrl $env:PROD_DB
+```
+The import runs as a single transaction. It refuses if the database already has users or submissions, so it can't wipe a live game. When it finishes it prints row counts: about 964 players, 1740 aliases, 352 approved questions and 804 activity rows.
+
+**5. Back in Render:** open `golden-duck-api` and choose **Manual Deploy → Deploy latest commit**, or **Restart**. The API loads players and aliases once at startup, so it must start *after* the import.
+
+**6. Work through the go-live checklist below.**
+
+---
+
+## Free plan: sleeping and startup
+
+On the free plan the service sleeps after a stretch without traffic. The next request wakes it.
+
+**Render's wake-up:** starting the container can take up to about a minute (see Render's docs). During that time the page's first request just waits.
+
+**Then the app's own startup runs:**
+1. It loads the player and alias index (0.06 s locally from `player_activity`).
+2. It builds today's and tomorrow's question sets if they're missing.
+3. It finalizes any closed day that isn't finalized yet.
+
+Measured locally, from start to a healthy `/health` takes about 3 s, in the container and from the venv alike; most of that is Python imports. On Render, with a shared CPU and the database over the network, expect a few seconds more.
+
+**Scheduled jobs don't run while asleep, and nothing is lost:**
+- **Missed 00:30 finalize:** startup catches up, and so does the first `/result` request for a closed day.
+- **Missed rollout:** startup builds the sets, and `/daily` builds today's set if it's still missing.
+- **Rate-limit counters** live in Redis, so they survive sleep.
+
+---
+
+## Go-live checklist
+
+Replace `<url>` with the service URL, e.g. `https://golden-duck-api.onrender.com`.
+
+1. **Environment variables:** on the `golden-duck-api` page, under **Environment**, `DATABASE_URL` and `REDIS_URL` are set by the Blueprint. Don't set `PORT`.
+2. **Health:** `Invoke-RestMethod <url>/health` should return:
+   - `db: ok`, `redis: ok`
+   - `approved_questions` about 352
+   - `today` set to today's IST date, and `today_set: True`
+
+   If the database is unreachable, `/health` returns HTTP 503 and Render reports the service unhealthy.
+3. **Today's set:** `(Invoke-RestMethod <url>/daily).questions.Count` should be 7.
+4. **One test play:**
+   1. Open `<url>` and play all 7 questions under the name `test_golive`.
+   2. The results screen should show "Provisional: final scores are set after midnight IST…".
+   3. Optionally run the API tests against production: `backend\.venv\Scripts\python.exe scripts\try_auth.py <url>`. Expect 28/28.
+5. **Rate limit behind the proxy:** `backend\.venv\Scripts\python.exe scripts\try_proxy_ip.py <url>`
+   - Round 1 must PASS (some 429s).
+   - Round 2 shows WARN until the fix in "TODO after first deploy" is in.
+6. **Finalize job:** after 00:30 IST the next day, check either of these:
+   - the Render logs show `[finalize] {... 'status': 'finalized' ...}`
+   - running the command below prints `nothing to finalize`
+   ```powershell
+   $env:DATABASE_URL = $env:PROD_DB
+   backend\.venv\Scripts\python.exe scripts\finalize_day.py
+   ```
+   Opening yesterday's results should show "Final scores for this day."
+7. **Remove test players:**
+   1. Point the cleanup script at production; it's a dry run first. With `$env:DATABASE_URL = $env:PROD_DB` still set: `backend\.venv\Scripts\python.exe scripts\clean_test_data.py`
+   2. Check the list, then run the same command with `--yes`.
+   3. Afterwards: `Remove-Item Env:DATABASE_URL`, so local scripts point at your local database again.
+
+---
+
+## Rollback
+
+- **Code:**
+  - On the `golden-duck-api` page, open **Events**, pick the last good deploy and choose **Rollback**.
+  - Or revert the commit and push.
+- **Schema:** every numbered file only adds tables or columns, and never drops or rewrites anything. Older code runs fine on the newer schema, so roll back code only and leave the schema alone. Don't drop columns to "undo" a file.
+- **Before risky changes:** take a backup. The free database has none.
+  ```powershell
+  docker exec goldenduck-db pg_dump $env:PROD_DB -Fc -f /tmp/prod.dump
+  docker cp goldenduck-db:/tmp/prod.dump data\prod-backup.dump
+  ```
+  To restore into a new, empty database:
+  ```powershell
+  docker exec goldenduck-db pg_restore -d <url> --no-owner /tmp/prod.dump
+  ```
+- **Emergency stop:** **Suspend** the web service in Render. The data stays.
+
+---
+
+## TODO after first deploy: real client IP behind the proxy
+
+**The problem.** With `--forwarded-allow-ips="*"`, uvicorn takes the client IP from the **leftmost** `X-Forwarded-For` entry, and any client can put a value there.
+
+Each proxy *appends* the address it received the request from. So the header reads `<whatever the client sent>, <real client IP>, <proxy>, ...`. The real IP sits a fixed number of entries from the **right**, and that number depends on Render's proxy chain, so it has to be read off a live request.
+
+Locally, `try_proxy_ip.py` showed that 40 requests with faked headers all got through, where plain requests got 20 × 429. Until this is fixed, a script can avoid the **per-IP** limit. The per-name limits, name ownership and the question and day checks still hold.
+
+**Steps:**
+1. **Confirm the problem on Render:** `backend\.venv\Scripts\python.exe scripts\try_proxy_ip.py <url>`
+   - Round 1 should PASS.
+   - Round 2 prints WARN if the problem is there.
+2. **See the header Render passes on.**
+   1. Temporarily add this as the first line of `submit()` in `backend/app/main.py`:
+      ```python
+      print("[xff]", request.headers.get("x-forwarded-for"), "| peer", request.client.host if request.client else None)
+      ```
+   2. Push and deploy.
+   3. Open `<url>` in a browser and give one answer.
+   4. In the Render logs, find the `[xff]` line.
+   5. Look up your own public IP, e.g. by opening `https://api.ipify.org`.
+3. **Read the hop count `N`:** your IP's position in that line, counting from the right, where the rightmost entry is 1.
+   - Example: `[xff] 49.36.x.x, 10.201.3.4` means `N = 2`.
+   - Run `try_proxy_ip.py` once more. In round 2 the logged lines start with `203.0.113.x`, and your IP should still be `N` entries from the right. If it is, the count is stable.
+4. **Set the fix.** In `backend/app/main.py`:
+   1. Add `TRUSTED_PROXY_HOPS = N` next to `TIMER_SECONDS`.
+   2. In `submit()`, replace the line `ip = request.client.host if request.client else "unknown"` with:
+      ```python
+      hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+      ip = hops[-TRUSTED_PROXY_HOPS] if len(hops) >= TRUSTED_PROXY_HOPS else (
+          request.client.host if request.client else "unknown")
+      ```
+   3. Remove the temporary `print`.
+
+   The uvicorn flags can stay as they are; they only affect `request.client`, which is now the fallback.
+5. **Check:** redeploy and run `try_proxy_ip.py <url>` again. Both rounds should PASS.
+
+**Locally,** with no proxy and no `X-Forwarded-For` header, the fallback keeps today's behaviour. If you ever add a proxy in front (Cloudflare, say), `N` changes: repeat steps 2–5.
+
+## Keeping a free web service awake
+
+A free Render web service sleeps after about 15 minutes without traffic, and the next visitor waits for it to wake. While it sleeps, the 00:30 finalize and the rollout jobs wait too; they catch up on wake.
+
+To keep it awake, ping `/health` from a free uptime monitor, such as UptimeRobot, cron-job.org or Better Stack:
+- **URL:** `<url>/health`, method GET
+- **Interval:** every 5 minutes (anything under ~14 minutes works)
+- **Alert:** when the status isn't 200. `/health` returns 503 when the database is unreachable, so this also gives you database-down alerts.
+
+Things to know:
+- **Free hours:** Render's free plan has a monthly instance-hours allowance shared by all your free services (750 hours at the time of writing). One service running all month uses about 744 hours, so keep a second free service asleep, or the hours run out.
+- **Load:** each ping is a few tiny database queries. 288 pings a day are negligible.
+- **Terms:** check Render's current terms on keep-alive pings. If you'd rather not depend on this, a paid instance never sleeps.
+
+## Switching the database to another provider
+
+The app reads its database only from `DATABASE_URL`. Any **Postgres 16** works (Neon, Supabase, Railway, Aiven, a paid Render plan, and so on); no code changes are needed.
+
+1. Create the new database and copy its connection URL.
+   - If the provider requires TLS, add `?sslmode=require` to the URL.
+   - `postgres://` and `postgresql://` both work.
+2. Fill it, using one of these:
+   - **No live players yet:** follow "First deploy" step 4 with the new URL, i.e. `apply_sql_files.ps1`, then `import_reference_data.ps1`.
+   - **Live game:** copy everything, players included.
+     1. Take the backup from "Rollback" (`pg_dump ... -Fc`).
+     2. Restore it: `docker exec goldenduck-db pg_restore -d "<new url>" --no-owner /tmp/prod.dump`
+     3. Then run `apply_sql_files.ps1 -DatabaseUrl "<new url>"`. It changes nothing if the schema is already current.
+     4. Freeze writes during the copy by suspending the web service.
+3. **Point the API at it:**
+   1. In `render.yaml`, replace the `DATABASE_URL` entry's `fromDatabase:` block with `sync: false`, and delete the `databases:` section. Otherwise a Blueprint sync puts the Render URL back.
+   2. On the `golden-duck-api` page, open **Environment** and set `DATABASE_URL` to the new URL. Saving it redeploys the service.
+4. **Check:** run go-live checklist items 2 and 3 (`/health`, `/daily`).
+
+**Connection poolers** (for example Supabase or Neon pooled URLs) are fine. The app opens a short-lived connection per request and uses only transaction-level advisory locks (`pg_advisory_xact_lock`), which work in transaction pooling mode.
+
+`REDIS_URL` can be swapped the same way, to any Redis-compatible service. Only rate-limit counters live there, and if Redis is unreachable, rate limiting fails open.
+
+## Known gap: adding questions after launch
+
+The import is for a new database only; it refuses once players exist. With 352 approved questions, about 50 days of sets go by before repeats begin (the 90-day cooldown then relaxes). Adding new questions to a live database will need a separate upsert script, which hasn't been built yet.

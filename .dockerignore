@@ -1,0 +1,15 @@
+# The image only needs backend/requirements.txt, backend/app and backend/static.
+.git
+.gitignore
+.vscode
+.env
+.env.*
+**/.venv
+**/__pycache__
+**/*.pyc
+data
+scripts
+docs
+*.md
+docker-compose.yml
+render.yaml
