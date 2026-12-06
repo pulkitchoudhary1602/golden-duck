@@ -124,7 +124,7 @@
 
 <div id="login" class="card">
   <label for="username">Pick a username</label><br><br>
-  <input type="text" id="username" maxlength="30" placeholder="e.g. cricketfan">
+  <input type="text" id="username" maxlength="24" placeholder="e.g. cricketfan">
   <button id="start">Start</button>
   <div id="loginMsg" class="bad"></div>
 </div>
@@ -186,12 +186,28 @@ let questions = [], timerSeconds = 25, idx = 0, username = "";
 let startedAt = 0, tick = null, answered = false, busy = false;
 let liveScore = 0, introTimeout = null, questionLive = false;
 let lastTickSecond = null, lastResult = null, introShownAt = 0;
-let playDate = "", runsLog = {}, altitude = 0, altRaf = 0;
+let playDate = "", runsLog = {}, altitude = 0, altRaf = 0, blockedUntil = 0;
 
-async function api(path, opts) {
-  const res = await fetch(path, opts);
+/* Name ownership: the server issues a token the first time a name plays; we keep
+   it per name and send it on /submit and /result. */
+const tokenKey = name => "gd_token:" + name;
+function getToken(name) { try { return localStorage.getItem(tokenKey(name)); } catch (e) { return null; } }
+function saveToken(name, t) { try { localStorage.setItem(tokenKey(name), t); } catch (e) {} }
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers);
+  const token = username && /^\/(submit|result)\b/.test(path) && getToken(username);
+  if (token) headers["X-Player-Token"] = token;
+  let res;
+  try { res = await fetch(path, Object.assign({}, opts, { headers })); }
+  catch (e) { throw { status: 0, detail: "Can't reach the server. Check your connection and try again." }; }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw { status: res.status, detail: data.detail || "Error" };
+  if (!res.ok) {
+    const msg = data.error || (typeof data.detail === "string" ? data.detail : "")
+             || "Something went wrong. Please try again.";
+    throw { status: res.status, detail: msg, retryAfter: data.retry_after };
+  }
+  if (data.player_token && username) saveToken(username, data.player_token);
   return data;
 }
 
@@ -1157,6 +1173,15 @@ $("start").onclick = async () => {
     d = await api("/daily");
     s = await api("/status?username=" + encodeURIComponent(username));
   } catch (e) { $("loginMsg").textContent = e.detail; return; }
+  // Check the name before playing: 401/403 means someone else owns it,
+  // 404 means a brand-new name (it is claimed by the first answer).
+  let prev = null;
+  try {
+    prev = await api("/result?username=" + encodeURIComponent(username));
+  } catch (e) {
+    if (e.status !== 404) { $("loginMsg").textContent = e.detail; return; }
+  }
+  username = s.username;                // the server's trimmed name
   questions = d.questions; timerSeconds = d.timer_seconds; playDate = d.play_date;
   localStorage.setItem("gd_user", username);
   const done = new Set(s.answered_question_ids);
@@ -1171,10 +1196,7 @@ $("start").onclick = async () => {
   altitude = questions.reduce((sum, q) =>
     sum + (done.has(q.question_id) ? (ALT_GAIN[runsLog[q.question_id]] || 0) : 0), 0);
   showAltitude(altitude);
-  try {
-    const prev = await api("/result?username=" + encodeURIComponent(username));
-    liveScore = prev.total_points;
-  } catch (e) { liveScore = 0; }
+  liveScore = prev ? prev.total_points : 0;
   $("liveScore").textContent = liveScore;
   scene.setTotal(questions.length);
   setPlayChrome(true);
@@ -1250,6 +1272,7 @@ const RUN_LABEL = { 0: "GOLDEN DUCK!", 1: "1 RUN", 2: "2 RUNS", 4: "FOUR!", 6: "
 
 async function send(final) {
   if (!questionLive || answered || busy) return;
+  if (Date.now() < blockedUntil) return;   // rate limited: the timer retries a final send
   if (!final) sound.click();
   busy = true;
   $("submit").disabled = true;
@@ -1267,6 +1290,16 @@ async function send(final) {
     });
   } catch (e) { err = e; }
   busy = false;
+
+  // Too many requests: keep the question open and let the player try again shortly.
+  if (err && err.status === 429) {
+    const wait = Math.max(1, err.retryAfter || 2);
+    blockedUntil = Date.now() + wait * 1000;
+    fb.innerHTML = `<p class="bad">${esc(err.detail)}</p>`;
+    setTimeout(() => { if (questionLive && !answered) $("submit").disabled = false; }, wait * 1000);
+    frameScene();
+    return;
+  }
 
   // Not final yet: the player can change the answer while time remains.
   if (r && r.retry) {
@@ -1288,7 +1321,8 @@ async function send(final) {
   $("questionUI").classList.add("hidden");
   $("outcomeUI").classList.remove("hidden");
   if (err) {
-    $("outcomeLabel").textContent = "Submission unavailable";
+    $("outcomeLabel").textContent = err.status === 401 || err.status === 403
+      ? "Name in use" : "Submission unavailable";
     $("outcomeAlt").textContent = "";
     $("outcomeDetail").textContent = "";
     fb.innerHTML = `<p class="bad">${esc(err.detail)}</p>`;
@@ -1417,7 +1451,13 @@ async function showDone(note) {
   $("game").classList.add("hidden");
   $("done").classList.remove("hidden");
   $("doneNote").textContent = note;
-  const r = await api("/result?username=" + encodeURIComponent(username));
+  let r;
+  try {
+    r = await api("/result?username=" + encodeURIComponent(username));
+  } catch (e) {
+    $("doneNote").textContent = (note ? note + " " : "") + "Couldn't load your results: " + e.detail;
+    return;
+  }
   lastResult = r;
   $("copyMsg").textContent = "";
   $("total").textContent = r.total_points;

@@ -2,6 +2,7 @@ from datetime import date
 
 from psycopg2.extras import RealDictCursor
 
+from app.auth import authorize
 from app.matcher import PlayerIndex, check_answer
 from app.scoring import rarity_points, run_tier
 
@@ -15,19 +16,14 @@ class SubmitError(Exception):
         self.detail = detail
 
 
-def get_or_create_user(cur, username: str):
-    cur.execute(
-        "INSERT INTO users (username) VALUES (%s) "
-        "ON CONFLICT (username) DO UPDATE SET username = EXCLUDED.username "
-        "RETURNING user_id",
-        (username,),
-    )
-    return cur.fetchone()["user_id"]
+def _token(new_token):
+    """Response field carrying a freshly issued player token (sent only once)."""
+    return {"player_token": new_token} if new_token else {}
 
 
 def process_submission(conn, index: PlayerIndex, username: str, question_id: int,
                        raw_answer: str, elapsed_ms: int, play_date: date,
-                       final: bool = False):
+                       final: bool = False, token: str | None = None):
     with conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(
@@ -49,7 +45,8 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
             )
             valid_keys = {r["answer_key"] for r in cur.fetchall()}
 
-            user_id = get_or_create_user(cur, username)
+            # Creates the user if new; claims or checks the name's token (401/403).
+            user_id, new_token = authorize(cur, username, token, create=True)
 
             cur.execute(
                 "SELECT 1 FROM submissions "
@@ -94,7 +91,7 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
                         )
                     if can_retry:
                         return {"status": "wrong", "retry": True, "counted_as": name,
-                                "match_method": method, "points": 0}
+                                "match_method": method, "points": 0, **_token(new_token)}
 
             # ---- final answer from here on ----
             is_valid = status == "valid"
@@ -137,4 +134,5 @@ def process_submission(conn, index: PlayerIndex, username: str, question_id: int
         "match_method": method,
         "points": points,
         "outcome": outcome,
+        **_token(new_token),
     }

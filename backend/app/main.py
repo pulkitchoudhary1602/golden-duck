@@ -1,4 +1,3 @@
-import re
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
@@ -6,14 +5,16 @@ from pathlib import Path
 import psycopg2
 import redis
 from apscheduler.schedulers.background import BackgroundScheduler
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
+from app.auth import ApiError, authorize, clean_username
 from app.clock import GAME_TZ, today
 from app.config import DATABASE_URL as DB_DSN, REDIS_URL
 from app.matcher import PlayerIndex
+from app.ratelimit import SUBMIT_LIMITS, RateLimiter
 from app.rollout import ensure_day
 from app.submit import SubmitError, process_submission
 
@@ -45,6 +46,7 @@ def prepare_days():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.index = PlayerIndex(DB_DSN)  # load players and aliases once
+    app.state.limiter = RateLimiter(REDIS_URL)
     prepare_days()
     sched = BackgroundScheduler(timezone=GAME_TZ)
     # Idempotent, so running it several times a day is harmless.
@@ -56,6 +58,16 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Golden Duck", lifespan=lifespan)
+
+
+@app.exception_handler(ApiError)
+def api_error(request: Request, e: ApiError):
+    """Auth, validation and rate-limit errors: {"error": ..., "retry_after": N}."""
+    body, headers = {"error": e.error}, {}
+    if e.retry_after is not None:
+        body["retry_after"] = e.retry_after
+        headers["Retry-After"] = str(e.retry_after)
+    return JSONResponse(body, status_code=e.status_code, headers=headers)
 
 
 @app.get("/health")
@@ -128,7 +140,7 @@ def daily(play_date: date | None = None):
 
 
 class SubmitIn(BaseModel):
-    username: str = Field(min_length=2, max_length=30)
+    username: str = Field(max_length=100)       # real rules: clean_username()
     question_id: int
     answer: str = Field(min_length=1, max_length=100)
     elapsed_ms: int = Field(ge=0)
@@ -136,12 +148,17 @@ class SubmitIn(BaseModel):
 
 
 @app.post("/submit")
-def submit(body: SubmitIn):
+def submit(body: SubmitIn, request: Request,
+           x_player_token: str | None = Header(default=None)):
+    username = clean_username(body.username)
+    # Behind a proxy, run uvicorn with --proxy-headers so this is the real client IP.
+    ip = request.client.host if request.client else "unknown"
+    app.state.limiter.check("submit", SUBMIT_LIMITS, user=username.lower(), ip=ip)
     conn = get_conn()
     try:
         return process_submission(
-            conn, app.state.index, body.username.strip(), body.question_id,
-            body.answer, body.elapsed_ms, today(), body.final,
+            conn, app.state.index, username, body.question_id,
+            body.answer, body.elapsed_ms, today(), body.final, token=x_player_token,
         )
     except SubmitError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
@@ -150,16 +167,16 @@ def submit(body: SubmitIn):
 
 
 @app.get("/result")
-def result(username: str, play_date: date | None = None):
+def result(username: str, play_date: date | None = None,
+           x_player_token: str | None = Header(default=None)):
+    username = clean_username(username)
     play_date = play_date or today()
     conn = get_conn()
     try:
+        with conn:                      # commit a first-time claim of an old name
+            with conn.cursor() as cur:
+                uid, new_token = authorize(cur, username, x_player_token, create=False)
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute("SELECT user_id FROM users WHERE username = %s", (username,))
-            user = cur.fetchone()
-            if user is None:
-                raise HTTPException(status_code=404, detail="Unknown user")
-            uid = user["user_id"]
 
             cur.execute(
                 "SELECT ds.position, q.prompt, s.raw_answer, s.matched_key, "
@@ -229,6 +246,7 @@ def result(username: str, play_date: date | None = None):
         "other_players": others,
         "bin_size": BIN_SIZE,
         "histogram": histogram,
+        **({"player_token": new_token} if new_token else {}),
     }
 
 
@@ -267,12 +285,7 @@ def leaderboard(play_date: date | None = None, limit: int = 20):
 @app.get("/status")
 def user_status(username: str, play_date: date | None = None):
     play_date = play_date or today()
-    name = username.strip()
-    if not (2 <= len(name) <= 30) or not re.fullmatch(r"[A-Za-z0-9_ .-]+", name):
-        raise HTTPException(
-            status_code=400,
-            detail="Use 2-30 characters: letters, numbers, spaces, _ . -",
-        )
+    name = clean_username(username)
     conn = get_conn()
     try:
         with conn.cursor() as cur:
